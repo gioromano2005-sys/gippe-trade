@@ -180,7 +180,12 @@ function processCandle(data){
 
  if(closed.length<22)throw new Error("Servono almeno 22 candele.");
  let latest=closed[closed.length-1];
- if(latest.time<=lastCandle)return;
+ if(latest.time<=lastCandle){
+ $("message").textContent=running
+ ? "BOT ATTIVO · In attesa della prossima candela da 15 minuti."
+ : "Dati aggiornati · In attesa della prossima candela.";
+ return;
+}
  lastCandle=latest.time;
  candles=closed;
  price=latest.close;
