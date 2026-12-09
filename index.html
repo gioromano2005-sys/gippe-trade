@@ -376,8 +376,151 @@ function processMarketData(rawCandles) {
 
   drawChart();
   render();
+  renderTest();
   saveState();
 }
+
+
+// Portafoglio di test completamente separato dal portafoglio principale.
+const TEST_KEY = "gippeTradeTest_v1";
+let testState = { cash: 100, btc: 0, position: null, trades: [], realized: 0 };
+
+function saveTestState() {
+  try { localStorage.setItem(TEST_KEY, JSON.stringify(testState)); }
+  catch (error) { console.warn("Salvataggio test non disponibile:", error); }
+}
+
+function loadTestState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TEST_KEY) || "null");
+    if (saved && Number.isFinite(saved.cash) && Number.isFinite(saved.btc) &&
+        Array.isArray(saved.trades) && Number.isFinite(saved.realized)) {
+      testState = saved;
+    }
+  } catch (error) {
+    console.warn("Dati test non leggibili; uso il portafoglio test iniziale.", error);
+  }
+}
+
+function renderTest() {
+  const marketPrice = price > 0 ? price : 0;
+  const equity = testState.cash + testState.btc * marketPrice;
+  const pnl = equity - INITIAL_CAPITAL;
+  $("testCash").textContent = euro(testState.cash) + " €";
+  $("testBtc").textContent = testState.btc.toFixed(8);
+  $("testPnl").textContent = (pnl >= 0 ? "+" : "") + euro(pnl) + " €";
+  $("testPnl").className = pnl >= 0 ? "green" : "red";
+  const history = $("testHistory");
+  history.replaceChildren();
+  if (!testState.trades.length) {
+    history.textContent = "Nessun test eseguito.";
+  } else {
+    testState.trades.slice(0, 8).forEach(t => {
+      const row = document.createElement("div");
+      row.className = "trade";
+      row.textContent = `${t.name} · Prezzo ${euro(t.price)} € · Risultato ${t.pnl >= 0 ? "+" : ""}${euro(t.pnl)} €`;
+      history.appendChild(row);
+    });
+  }
+}
+
+function testBuyAt(testPrice, label = "TEST ACQUISTO") {
+  if (!testPrice || testState.position || testState.cash <= 0) return false;
+  const budget = testState.cash * allocationRate();
+  const charge = budget * feeRate();
+  const qty = (budget - charge) / testPrice;
+  if (!(qty > 0)) return false;
+  testState.cash -= budget;
+  testState.btc = qty;
+  testState.position = { qty, costBasis: budget, entryPrice: testPrice };
+  $("testMessage").textContent = `${label}: posizione virtuale aperta a ${euro(testPrice)} €.`;
+  return true;
+}
+
+function testSellAt(testPrice, label) {
+  if (!testState.position || testState.btc <= 0 || !testPrice) return false;
+  const gross = testState.btc * testPrice;
+  const charge = gross * feeRate();
+  const net = gross - charge;
+  const pnl = net - testState.position.costBasis;
+  testState.cash += net;
+  testState.trades.unshift({ name: label, price: testPrice, pnl });
+  testState.trades = testState.trades.slice(0, 30);
+  testState.btc = 0;
+  testState.position = null;
+  $("testMessage").textContent = `${label} completato. Risultato simulato: ${pnl >= 0 ? "+" : ""}${euro(pnl)} €.`;
+  return true;
+}
+
+$("testBuy").addEventListener("click", () => {
+  if (!price) {
+    $("testMessage").textContent = "Prima aggiorna i dati Kraken: serve un prezzo disponibile.";
+    return;
+  }
+  if (!testBuyAt(price)) {
+    $("testMessage").textContent = "Acquisto test non eseguito: controlla saldo o eventuale posizione già aperta.";
+  }
+  saveTestState();
+  renderTest();
+});
+
+$("testSell").addEventListener("click", () => {
+  if (!price) {
+    $("testMessage").textContent = "Prima aggiorna i dati Kraken: serve un prezzo disponibile.";
+    return;
+  }
+  if (!testSellAt(price, "TEST VENDITA")) {
+    $("testMessage").textContent = "Nessuna posizione test aperta da vendere. Esegui prima TEST ACQUISTO.";
+  }
+  saveTestState();
+  renderTest();
+});
+
+$("testStop").addEventListener("click", () => {
+  if (!price) {
+    $("testMessage").textContent = "Prima aggiorna i dati Kraken: serve un prezzo disponibile.";
+    return;
+  }
+  if (testState.position) {
+    $("testMessage").textContent = "Chiudi prima la posizione test aperta oppure esegui il reset.";
+    return;
+  }
+  if (!testBuyAt(price, "APERTURA PROVA STOP LOSS")) {
+    $("testMessage").textContent = "Impossibile avviare il test stop loss.";
+    return;
+  }
+  const simulatedExit = testState.position.entryPrice * (1 - STOP_LOSS - 0.002);
+  testSellAt(simulatedExit, "TEST STOP LOSS");
+  saveTestState();
+  renderTest();
+});
+
+$("testTake").addEventListener("click", () => {
+  if (!price) {
+    $("testMessage").textContent = "Prima aggiorna i dati Kraken: serve un prezzo disponibile.";
+    return;
+  }
+  if (testState.position) {
+    $("testMessage").textContent = "Chiudi prima la posizione test aperta oppure esegui il reset.";
+    return;
+  }
+  if (!testBuyAt(price, "APERTURA PROVA TAKE PROFIT")) {
+    $("testMessage").textContent = "Impossibile avviare il test take profit.";
+    return;
+  }
+  const simulatedExit = testState.position.entryPrice * (1 + TAKE_PROFIT + 0.005);
+  testSellAt(simulatedExit, "TEST TAKE PROFIT");
+  saveTestState();
+  renderTest();
+});
+
+$("testReset").addEventListener("click", () => {
+  testState = { cash: INITIAL_CAPITAL, btc: 0, position: null, trades: [], realized: 0 };
+  $("testMessage").textContent = "Portafoglio test azzerato. Il portafoglio principale non è stato modificato.";
+  saveTestState();
+  renderTest();
+});
+
 
 async function update() {
   if (updating) return;
@@ -429,7 +572,9 @@ $("allocation").addEventListener("change", render);
 window.addEventListener("resize", drawChart);
 
 loadState();
+loadTestState();
 render();
+renderTest();
 update();
 </script>
 </body>
