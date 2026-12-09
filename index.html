@@ -86,7 +86,40 @@ input{background:#091119;color:white;border:1px solid #354453;border-radius:8px;
  <div class="line"><b>STORICO OPERAZIONI</b><span id="count">0 operazioni</span></div>
  <div id="history" class="note">Nessuna operazione effettuata.</div>
 </div>
+<div class="card">
+  <b>MODALITÀ TEST – PAPER TRADING</b>
 
+  <div class="line">
+    <span class="muted">EURO TEST DISPONIBILI</span>
+    <b id="testCash">100,00 €</b>
+  </div>
+
+  <div class="line">
+    <span class="muted">BITCOIN TEST</span>
+    <b id="testBtc">0.00000000</b>
+  </div>
+
+  <div class="line">
+    <span class="muted">RISULTATO TEST</span>
+    <b id="testPnl" class="green">+0,00 €</b>
+  </div>
+
+  <div class="controls">
+    <button class="primary" id="testBuy">TEST ACQUISTO</button>
+    <button class="secondary" id="testSell">TEST VENDITA</button>
+  </div>
+
+  <div class="note" id="testMessage" style="margin-top:12px">
+    Pronto per il test. Aggiorna prima i dati di Kraken.
+  </div>
+
+  <hr>
+
+  <b>STORICO TEST</b>
+  <div id="testHistory" class="note" style="margin-top:10px">
+    Nessun test eseguito.
+  </div>
+</div>
 <div class="card">
  <b>SICUREZZA</b>
  <p class="note">Paper trading: utilizza esclusivamente capitale virtuale salvato in questo browser. Nessuna chiave API privata, nessun ordine reale e nessun prelievo. I dati di mercato provengono dall'API pubblica di Kraken. Il bot della pagina funziona solo mentre questa pagina resta aperta.</p>
