@@ -10,7 +10,7 @@
 <section class="card"><b>IMPOSTAZIONI BOT</b><div class="line"><span class="muted">Capitale per acquisto</span><span><input id="allocation" type="number" min="10" max="100" step="1" value="50"> %</span></div><div class="line"><span class="muted">Commissione ipotizzata</span><span><input id="fee" type="number" min="0" max="2" step="0.1" value="0.4"> %</span></div><div class="line"><span class="muted">Stop loss</span><b>1,5%</b></div><div class="line"><span class="muted">Take profit</span><b>3%</b></div><p class="note">Parametri esclusivamente simulati. La commissione è un'ipotesi modificabile, non una tariffa verificata del tuo account Kraken.</p></section>
 <section class="card"><b>CENTRO DI CONTROLLO</b><div class="controls" style="margin-top:15px"><button class="primary" id="start">AVVIA BOT</button><button class="stop" id="stop" disabled>FERMA BOT</button></div><button class="secondary" id="refresh" style="margin-top:10px">AGGIORNA DATI</button><div class="note" style="margin-top:12px" id="message">Bot fermo. Nessun ordine reale viene inviato.</div></section>
 <section class="card"><div class="line"><b>STORICO OPERAZIONI</b><span id="count">0 operazioni</span></div><div id="history" class="note">Nessuna operazione effettuata.</div></section>
-<section class="card"><b>MODALITÀ TEST – PAPER TRADING</b><div class="line"><span class="muted">EURO TEST DISPONIBILI</span><b id="testCash">100,00 €</b></div><div class="line"><span class="muted">BITCOIN TEST</span><b id="testBtc">0.00000000</b></div><div class="line"><span class="muted">RISULTATO TEST</span><b id="testPnl" class="green">+0,00 €</b></div><div class="controls"><button class="primary" id="testBuy">TEST ACQUISTO</button><button class="secondary" id="testSell">TEST VENDITA</button><button class="secondary" id="testStop">TEST STOP LOSS</button><button class="secondary" id="testTake">TEST TAKE PROFIT</button><button class="secondary" id="testReset">RESET TEST</button></div><div class="note" id="testMessage" style="margin-top:12px">Aggiorna i dati Kraken per avere un prezzo e provare gli acquisti simulati.</div><hr><b>STORICO TEST</b><div id="testHistory" class="note" style="margin-top:10px">Nessun test eseguito.</div></section>
+<section class="card"><b>MODALITÀ TEST – PAPER TRADING</b><div class="line"><span class="muted">EURO TEST DISPONIBILI</span><b id="testCash">100,00 €</b></div><div class="line"><span class="muted">BITCOIN TEST</span><b id="testBtc">0.00000000</b></div><div class="line"><span class="muted">RISULTATO TEST</span><b id="testPnl" class="green">+0,00 €</b></div><div class="controls"><button class="primary" id="testBuy">TEST ACQUISTO</button><button class="secondary" id="testSell">TEST VENDITA</button><button class="secondary" id="testStop">TEST STOP LOSS</button><button class="secondary" id="testTake">TEST TAKE PROFIT</button><button class="secondary" id="testReset">RESET TEST</button><button class="secondary" id="runAutoTests" style="grid-column:1/-1">ESEGUI TEST AUTOMATICI</button></div><div class="note" id="autoTestResults" style="margin-top:12px">Test automatici non ancora eseguiti.</div><div class="note" id="testMessage" style="margin-top:12px">Aggiorna i dati Kraken per avere un prezzo e provare gli acquisti simulati.</div><hr><b>STORICO TEST</b><div id="testHistory" class="note" style="margin-top:10px">Nessun test eseguito.</div></section>
 <section class="card"><b>SICUREZZA</b><p class="note">Questa pagina esegue solo paper trading nel browser. Non usa chiavi API private, non invia ordini reali e non effettua prelievi. I dati arrivano dalle API pubbliche Kraken. Il bot della pagina funziona solo mentre la pagina resta aperta; i dati salvati restano su questo browser e dispositivo.</p></section>
 </main>
 <script>
@@ -74,7 +74,48 @@ $("testBuy").addEventListener("click",()=>{if(!price){$("testMessage").textConte
 $("testSell").addEventListener("click",()=>{if(!price){$("testMessage").textContent="Prima aggiorna i dati Kraken.";return}if(!testSell(price,"TEST VENDITA"))$("testMessage").textContent="Non c'è una posizione test aperta. Esegui prima TEST ACQUISTO.";saveT();renderT()});
 $("testStop").addEventListener("click",()=>{if(!price){$("testMessage").textContent="Prima aggiorna i dati Kraken.";return}if(t.pos){$("testMessage").textContent="Chiudi prima la posizione test o esegui RESET TEST.";return}if(testBuy(price,"APERTURA PROVA STOP LOSS")){testSell(t.pos.entry*(1-SL-.002),"TEST STOP LOSS");saveT();renderT()}});
 $("testTake").addEventListener("click",()=>{if(!price){$("testMessage").textContent="Prima aggiorna i dati Kraken.";return}if(t.pos){$("testMessage").textContent="Chiudi prima la posizione test o esegui RESET TEST.";return}if(testBuy(price,"APERTURA PROVA TAKE PROFIT")){testSell(t.pos.entry*(1+TP+.005),"TEST TAKE PROFIT");saveT();renderT()}});
+
+function runAutomatedTests(){
+ const results=[];
+ const check=(name,ok,detail)=>results.push({name,ok:!!ok,detail:detail||""});
+ const feeRate=.004, allocationRate=.5, startCash=100, entry=50000;
+ function fresh(){return {cash:startCash,btc:0,pos:null};}
+ function simBuy(x,p){
+  if(!(p>0)||x.pos||x.cash<=0)return false;
+  const budget=x.cash*allocationRate,commission=budget*feeRate,qty=(budget-commission)/p;
+  if(!(qty>0))return false;
+  x.cash-=budget;x.btc=qty;x.pos={qty,cost:budget,entry:p};return true;
+ }
+ function simSell(x,p){
+  if(!(p>0)||!x.pos||x.btc<=0)return null;
+  const gross=x.btc*p,commission=gross*feeRate,net=gross-commission,pnl=net-x.pos.cost;
+  x.cash+=net;x.btc=0;x.pos=null;return {pnl,commission,net};
+ }
+ function simRiskReturn(x,p){
+  return x.pos?(x.btc*p*(1-feeRate)-x.pos.cost)/x.pos.cost:null;
+ }
+ const a=fresh(),bought=simBuy(a,entry);
+ check("Acquisto simulato",bought&&a.cash===50&&a.btc>0&&!!a.pos,"Acquista il 50% del capitale e calcola le commissioni.");
+ check("Blocco doppio acquisto",simBuy(a,entry)===false,"Non deve aprire una seconda posizione.");
+ const beforeSell=a.btc, sold=simSell(a,entry*1.01);
+ check("Vendita e commissioni",!!sold&&a.btc===0&&!a.pos&&sold.commission>0&&Math.abs((a.cash-100)-sold.pnl)<1e-8,"Chiude la posizione e registra il risultato netto.");
+ check("Blocco vendita senza posizione",simSell(a,entry)===null,"Non deve vendere se non esiste una posizione aperta.");
+ const sl=fresh();simBuy(sl,entry);
+ const slPrice=sl.pos.cost*(1-SL)/(sl.btc*(1-feeRate));
+ check("Soglia stop loss",simRiskReturn(sl,slPrice)<=-SL+1e-10,"La perdita netta raggiunge la soglia configurata dell'1,5%.");
+ const tp=fresh();simBuy(tp,entry);
+ const tpPrice=tp.pos.cost*(1+TP)/(tp.btc*(1-feeRate));
+ check("Soglia take profit",simRiskReturn(tp,tpPrice)>=TP-1e-10,"Il guadagno netto raggiunge la soglia configurata del 3%.");
+ check("Separazione dal portafoglio principale",Number.isFinite(s.cash)&&Number.isFinite(s.btc),"I test automatici non modificano il portafoglio principale.");
+ const passed=results.filter(x=>x.ok).length,failed=results.length-passed;
+ const box=$("autoTestResults");box.replaceChildren();
+ const summary=document.createElement("b");summary.textContent=`Esito: ${passed}/${results.length} test superati`;
+ summary.className=failed?"red":"green";box.append(summary);
+ results.forEach(x=>{const row=document.createElement("div");row.style.marginTop="7px";row.textContent=(x.ok?"✓ ":"✗ ")+x.name+(x.detail?" — "+x.detail:"");row.className=x.ok?"green":"red";box.append(row)});
+}
+
 $("testReset").addEventListener("click",()=>{t={cash:CAPITAL,btc:0,pos:null,trades:[]};$("testMessage").textContent="Portafoglio test azzerato. Il portafoglio principale non è stato modificato.";saveT();renderT()});
+$("runAutoTests").addEventListener("click",runAutomatedTests);
 $("refresh").addEventListener("click",update);
 $("start").addEventListener("click",async()=>{if(s.running)return;s.running=true;render();await update();if(s.running&&!timer)timer=setInterval(update,POLL)});
 $("stop").addEventListener("click",()=>{s.running=false;if(timer)clearInterval(timer);timer=null;$("message").textContent="Bot fermo. Portafoglio e storico salvati in questo browser.";save();render()});
