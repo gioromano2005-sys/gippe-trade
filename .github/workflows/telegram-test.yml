@@ -82,8 +82,7 @@ jobs:
             }
 
             if (!signal) {
-              console.log("Nessun nuovo incrocio EMA.");
-              return;
+              signal = "⚪ NESSUN NUOVO INCROCIO EMA";
             }
 
             const price = candles[last].toLocaleString("it-IT", {
