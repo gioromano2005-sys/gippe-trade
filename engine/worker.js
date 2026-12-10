@@ -12,6 +12,7 @@ const http = require("node:http");
 const DATABASE_URL = process.env.DATABASE_URL;
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
+const CONTROL_TOKEN = process.env.CONTROL_TOKEN || "";
 const PAIR = "XBTEUR";
 const POLL_MS = 60_000;
 const FEE = 0.004;
@@ -39,6 +40,7 @@ const pool = new Pool({
 
 let busy = false;
 let stopping = false;
+let botEnabled = true;
 let lastHeartbeat = 0;
 let lastErrorAlert = 0;
 let latestMarketPrice = null;
@@ -159,6 +161,14 @@ async function initialize() {
       candle_time BIGINT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )`);
+    await c.query(`CREATE TABLE IF NOT EXISTS bot_control(
+      id INTEGER PRIMARY KEY CHECK(id=1),
+      enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )`);
+    await c.query(
+      "INSERT INTO bot_control(id,enabled) VALUES(1,TRUE) ON CONFLICT(id) DO NOTHING"
+    );
 
     const exists = await c.query("SELECT 1 FROM paper_portfolio WHERE id=1");
     if (!exists.rowCount) {
@@ -196,6 +206,9 @@ async function initialize() {
     } else {
       log("Portafoglio già presente: importazione saltata.");
     }
+    const control = await c.query("SELECT enabled FROM bot_control WHERE id=1");
+    botEnabled = control.rowCount ? control.rows[0].enabled === true : true;
+    log(botEnabled ? "Motore abilitato da bot_control." : "Motore in pausa da bot_control.");
     await c.query("COMMIT");
   } catch (e) {
     await c.query("ROLLBACK");
@@ -204,6 +217,7 @@ async function initialize() {
     c.release();
   }
 }
+
 async function portfolioForUpdate(c) {
   const r = await c.query(
     "SELECT cash::text,position,last_processed_candle::text FROM paper_portfolio WHERE id=1 FOR UPDATE"
@@ -403,6 +417,7 @@ async function cycle() {
     }
   }
 }
+
 async function getPublicStatus() {
   const [p, trades] = await Promise.all([
     pool.query(
@@ -431,7 +446,7 @@ async function getPublicStatus() {
     pair: "BTC/EUR",
     timeframe: "15m",
     pollSeconds: POLL_MS / 1000,
-    running: !stopping,
+    running: botEnabled && !stopping,
     startedAt: startedAt.toISOString(),
     lastSuccessfulCycle,
     lastPrice: latestMarketPrice,
@@ -478,8 +493,8 @@ function startHttpApi() {
         res.writeHead(403);
         return res.end(JSON.stringify({ error: "Origin non autorizzata." }));
       }
-      res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-      res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
       res.writeHead(204);
       return res.end();
     }
@@ -490,6 +505,55 @@ function startHttpApi() {
     }
 
     const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
+    if (url.pathname === "/api/control" && req.method === "POST") {
+      if (!CONTROL_TOKEN) {
+        res.writeHead(503);
+        return res.end(JSON.stringify({ error: "Controllo remoto non configurato: manca CONTROL_TOKEN." }));
+      }
+      const auth = String(req.headers.authorization || "");
+      const supplied = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      const a = Buffer.from(supplied);
+      const b = Buffer.from(CONTROL_TOKEN);
+      const authorized = a.length === b.length && require("node:crypto").timingSafeEqual(a, b);
+      if (!authorized) {
+        res.writeHead(401);
+        return res.end(JSON.stringify({ error: "Token di controllo non valido." }));
+      }
+      let body = "";
+      try {
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 1024) throw new Error("Richiesta troppo grande.");
+        }
+        const data = JSON.parse(body || "{}");
+        if (data.action !== "pause" && data.action !== "resume") {
+          res.writeHead(400);
+          return res.end(JSON.stringify({ error: "Azione non valida." }));
+        }
+        const enabled = data.action === "resume";
+        await pool.query(
+          "UPDATE bot_control SET enabled=$1,updated_at=NOW() WHERE id=1",
+          [enabled]
+        );
+        botEnabled = enabled;
+        log(enabled ? "Motore riattivato da dashboard." : "Motore messo in pausa da dashboard.");
+        try {
+          await telegram(
+            `${enabled ? "▶️" : "⏸️"} GIPPE TRADE - ${enabled ? "MOTORE RIATTIVATO" : "MOTORE IN PAUSA"}\n` +
+            `Il portafoglio virtuale e lo storico sono conservati.\n` +
+            `Modalità PAPER: nessun ordine reale su Kraken.`
+          );
+        } catch (e) {
+          log("Notifica controllo Telegram fallita", e.message);
+        }
+        res.writeHead(200);
+        return res.end(JSON.stringify({ ok: true, running: botEnabled }));
+      } catch (e) {
+        res.writeHead(400);
+        return res.end(JSON.stringify({ error: "Richiesta non valida." }));
+      }
+    }
+
     if (req.method !== "GET") {
       res.writeHead(405);
       return res.end(JSON.stringify({ error: "Metodo non consentito." }));
@@ -526,7 +590,7 @@ function startHttpApi() {
 }
 
 async function tick() {
-  if (busy || stopping) return;
+  if (busy || stopping || !botEnabled) return;
   busy = true;
   try {
     await cycle();
@@ -560,6 +624,7 @@ async function shutdown(sig) {
 
 async function main() {
   log("Avvio worker GIPPE TRADE PAPER.");
+  if (!CONTROL_TOKEN) log("ATTENZIONE: CONTROL_TOKEN non configurato; comandi remoti disabilitati.");
   await initialize();
   startHttpApi();
 
