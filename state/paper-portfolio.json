@@ -1,21 +1,6 @@
 {
-  "cash": 98.59402280329473,
+  "cash": 100,
   "position": null,
-  "trades": [
-    {
-      "type": "BUY",
-      "price": 46182.8,
-      "quantity": 0.0010783235317044439,
-      "time": "2026-12-10T00:22:52.540Z",
-      "reason": "Incrocio EMA rialzista"
-    },
-    {
-      "type": "SELL",
-      "price": 45245.4,
-      "pnl": -1.4059771967052725,
-      "time": "2026-12-10T02:19:59.114Z",
-      "reason": "STOP LOSS"
-    }
-  ],
+  "trades": [],
   "lastProcessedCandle": 1796900400
 }
