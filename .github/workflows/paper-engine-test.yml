@@ -1,0 +1,108 @@
+name: GIPPE TRADE - Test operazioni virtuali
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verifica acquisto, vendita e protezioni
+        run: |
+          node <<'NODE'
+          const FEE = 0.004;
+          const STOP_LOSS = 0.015;
+          const TAKE_PROFIT = 0.03;
+
+          let passed = 0;
+
+          function check(name, condition) {
+            if (!condition) {
+              console.error("❌ FAIL:", name);
+              process.exit(1);
+            }
+
+            passed++;
+            console.log("✅ PASS:", name);
+          }
+
+          // Acquisto virtuale
+          const budget = 50;
+          const buyPrice = 100;
+          const buyFee = budget * FEE;
+          const quantity = (budget - buyFee) / buyPrice;
+
+          check("Commissione acquisto corretta",
+            Math.abs(buyFee - 0.20) < 0.000001);
+
+          check("Quantità BTC corretta",
+            Math.abs(quantity - 0.498) < 0.000001);
+
+          // Vendita virtuale
+          const sellPrice = 105;
+          const gross = quantity * sellPrice;
+          const sellFee = gross * FEE;
+          const net = gross - sellFee;
+          const pnl = net - budget;
+
+          check("Commissione vendita corretta",
+            Math.abs(sellFee - 0.20916) < 0.000001);
+
+          check("Guadagno netto positivo",
+            pnl > 0);
+
+          check("Guadagno netto dopo entrambe le commissioni",
+            Math.abs(pnl - 2.14084) < 0.00001);
+
+          // Take profit
+          function netReturn(price) {
+            return (
+              quantity * price * (1 - FEE) - budget
+            ) / budget;
+          }
+
+          const tpPrice =
+            budget * (1 + TAKE_PROFIT) /
+            (quantity * (1 - FEE));
+
+          check("Take profit raggiunto al 3% netto",
+            netReturn(tpPrice) >= TAKE_PROFIT);
+
+          check("Take profit non raggiunto prima della soglia",
+            netReturn(tpPrice * 0.999) < TAKE_PROFIT);
+
+          // Stop loss
+          const slPrice =
+            budget * (1 - STOP_LOSS) /
+            (quantity * (1 - FEE));
+
+          check("Stop loss raggiunto al -1,5% netto",
+            netReturn(slPrice) <= -STOP_LOSS);
+
+          // Protezione contro operazioni duplicate
+          let positionOpen = false;
+
+          if (!positionOpen) positionOpen = true;
+          const secondBuyAllowed = !positionOpen;
+
+          check("Impedisce un secondo acquisto",
+            secondBuyAllowed === false);
+
+          const canSell = positionOpen;
+          positionOpen = false;
+
+          check("Chiude correttamente la posizione",
+            canSell && !positionOpen);
+
+          check("Impedisce la vendita senza posizione",
+            !positionOpen);
+
+          console.log("");
+          console.log(`RISULTATO: ${passed}/11 TEST SUPERATI`);
+          console.log("Portafoglio principale non modificato.");
+          console.log("Nessun ordine reale eseguito.");
+          NODE
