@@ -95,11 +95,20 @@ body{padding:16px 11px 30px}
 <section class="card">
 <b>MOTORE AUTOMATICO RAILWAY</b>
 <div class="line" style="margin-top:15px">
-<span class="muted">Gestione del motore</span>
-<b class="green">AUTONOMA SU RAILWAY</b>
+<span class="muted">Stato del motore</span>
+<b id="engineState" class="green">VERIFICA IN CORSO</b>
+</div>
+<label for="controlToken" class="muted" style="display:block;margin-top:12px">Token di controllo Railway</label>
+<input id="controlToken" type="password" autocomplete="off" placeholder="Incolla il token configurato su Railway" style="width:100%;margin-top:6px">
+<div class="controls" style="margin-top:10px">
+<button class="secondary" id="saveControlToken">SALVA TOKEN IN QUESTA SESSIONE</button>
+</div>
+<div class="controls" style="margin-top:10px">
+<button class="stop" id="pauseBot">METTI IN PAUSA</button>
+<button class="primary" id="resumeBot">RIPRENDI</button>
 </div>
 <button class="secondary" id="refresh" style="margin-top:10px">AGGIORNA DATI</button>
-<div class="note" style="margin-top:12px" id="message">Il motore gira sul server e continua anche quando la dashboard è chiusa. Questo pannello non invia comandi di avvio o arresto.</div>
+<div class="note" style="margin-top:12px" id="message">Il motore gira su Railway. La pausa impedisce i cicli successivi; un eventuale ciclo già in corso può terminare.</div>
 </section>
 
 <section class="card">
@@ -145,6 +154,7 @@ const STATUS_API=API_BASE+"/api/status";
 const OHLC_API="https://api.kraken.com/0/public/OHLC?pair=XBTEUR&interval=15";
 const TICKER_API="https://api.kraken.com/0/public/Ticker?pair=XBTEUR";
 const TEST_KEY="gippeTradeTest_v2";
+const CONTROL_SESSION_KEY="gippeTradeControlToken";
 const CAPITAL=100,SL=.015,TP=.03,POLL=60000;
 const $=id=>document.getElementById(id);
 const eur=n=>Number(n).toLocaleString("it-IT",{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -194,10 +204,13 @@ function renderRemote(){
  $("btc").textContent=qty.toFixed(8);
  $("status").innerHTML=remote.running?
   '<span class="dot" style="background:#35d69a"></span>ATTIVO SU RAILWAY':
-  '<span class="dot"></span>FERMO';
+  '<span class="dot"></span>IN PAUSA SU RAILWAY';
+ if($("engineState"))$("engineState").textContent=remote.running?"ATTIVO":"IN PAUSA";
+ if($("pauseBot"))$("pauseBot").disabled=!remote.running;
+ if($("resumeBot"))$("resumeBot").disabled=!!remote.running;
  $("lastCycle").textContent=remote.lastSuccessfulCycle?
   new Date(remote.lastSuccessfulCycle).toLocaleString("it-IT"):"Non ancora disponibile";
- $("message").textContent="Motore Railway collegato e gestito sul server · controllo ogni 60 secondi · modalità PAPER.";
+ $("message").textContent=remote.running?"Motore attivo su Railway · controllo ogni 60 secondi · modalità PAPER.":"Motore in pausa su Railway · portafoglio e storico conservati."; 
  const box=$("history");box.replaceChildren();
  const trades=Array.isArray(remote.trades)?remote.trades:[];
  $("count").textContent=trades.length+" operazioni recenti";
@@ -335,6 +348,45 @@ $("testReset").addEventListener("click",()=>{
  $("testMessage").textContent="Portafoglio test azzerato. Il portafoglio Railway non è stato modificato.";
 });
 $("runAutoTests").addEventListener("click",runAutomatedTests);
+function getControlToken(){
+ try{return sessionStorage.getItem(CONTROL_SESSION_KEY)||"";}catch{return "";}
+}
+function setControlToken(value){
+ try{sessionStorage.setItem(CONTROL_SESSION_KEY,value);}catch{}
+}
+$("controlToken").value=getControlToken();
+$("saveControlToken").addEventListener("click",()=>{
+ const token=$("controlToken").value.trim();
+ if(token.length<24){$("message").textContent="Token troppo corto o mancante. Inserisci il token impostato su Railway.";return;}
+ setControlToken(token);
+ $("message").textContent="Token salvato soltanto in questa sessione del browser.";
+});
+async function controlBot(action){
+ const token=getControlToken();
+ if(!token){$("message").textContent="Prima inserisci e salva il token di controllo Railway.";return;}
+ $("pauseBot").disabled=true;$("resumeBot").disabled=true;
+ $("message").textContent=action==="pause"?"Invio richiesta di pausa a Railway...":"Invio richiesta di ripresa a Railway...";
+ try{
+  const r=await fetch(API_BASE+"/api/control",{
+   method:"POST",
+   headers:{"Content-Type":"application/json","Authorization":"Bearer "+token},
+   body:JSON.stringify({action})
+  });
+  const result=await r.json();
+  if(!r.ok)throw new Error(result.error||("HTTP "+r.status));
+  $("message").textContent=action==="pause"?"Motore messo in pausa su Railway.":"Motore riattivato su Railway.";
+  await update();
+ }catch(e){
+  $("message").textContent="Comando non riuscito: "+e.message;
+  $("pauseBot").disabled=false;$("resumeBot").disabled=false;
+ }
+}
+$("pauseBot").addEventListener("click",()=>{
+ if(confirm("Mettere in pausa GIPPE TRADE? Un ciclo già in corso può terminare. Il portafoglio e lo storico resteranno salvati."))controlBot("pause");
+});
+$("resumeBot").addEventListener("click",()=>{
+ if(confirm("Riattivare il motore automatico GIPPE TRADE in modalità PAPER?"))controlBot("resume");
+});
 $("refresh").addEventListener("click",update);
 window.addEventListener("resize",chart);
 loadTest();renderT();update();timer=setInterval(update,POLL);
