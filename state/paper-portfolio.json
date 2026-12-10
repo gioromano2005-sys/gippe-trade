@@ -1,6 +1,19 @@
 {
-  "cash": 100,
-  "position": null,
-  "trades": [],
-  "lastProcessedCandle": 1796905800
+  "cash": 50,
+  "position": {
+    "entry": 44619.2,
+    "quantity": 0.001116111449779467,
+    "cost": 50,
+    "openedAt": "2026-12-10T14:56:40.200Z"
+  },
+  "trades": [
+    {
+      "type": "BUY",
+      "price": 44619.2,
+      "quantity": 0.001116111449779467,
+      "time": "2026-12-10T14:56:40.345Z",
+      "reason": "Incrocio EMA rialzista"
+    }
+  ],
+  "lastProcessedCandle": 1796913000
 }
