@@ -49,7 +49,7 @@ body{padding:16px 11px 30px}
 <h1>GIPPE TRADE</h1>
 <div class="sub">AUTOMATED CRYPTO SYSTEM · PAPER TRADING</div>
 </div>
-<div class="status" id="status"><span class="dot"></span>FERMO</div>
+<div class="status" id="status"><span class="dot"></span>CONNESSIONE</div>
 </header>
 
 <section class="card">
@@ -78,7 +78,8 @@ body{padding:16px 11px 30px}
 <hr>
 <div class="line"><span class="muted">EMA 9</span><b id="ema9">--</b></div>
 <div class="line"><span class="muted">EMA 21</span><b id="ema21">--</b></div>
-<div class="line"><span class="muted">ULTIMO SEGNALE</span><b id="signal">In attesa</b></div>
+<div class="line"><span class="muted">ULTIMO SEGNALE</span><b id="signal">Dati EMA in caricamento</b></div>
+ <div class="line"><span class="muted">ULTIMO CICLO RAILWAY</span><b id="lastCycle">In attesa</b></div>
 </section>
 
 <section class="card">
@@ -97,7 +98,7 @@ body{padding:16px 11px 30px}
 </section>
 
 <section class="card">
-<b>CENTRO DI CONTROLLO</b>
+<b>MOTORE AUTOMATICO RAILWAY</b>
 <div class="controls" style="margin-top:15px">
 <button class="primary" id="start">AVVIA BOT</button>
 <button class="stop" id="stop" disabled>FERMA BOT</button>
@@ -123,7 +124,7 @@ body{padding:16px 11px 30px}
 <button class="secondary" id="testStop">TEST STOP LOSS</button>
 <button class="secondary" id="testTake">TEST TAKE PROFIT</button>
 <button class="secondary" id="testReset">RESET TEST</button>
-<button class="secondary" id="runAutoTests" style="grid-column:1/-1">ESEGUI TEST STRATEGIA EMA (14 CONTROLLI)</button>
+<button class="secondary" id="runAutoTests" style="grid-column:1/-1">ESEGUI TEST STRATEGIA EMA</button>
 </div>
 
 <div class="note" style="margin-top:8px">Controlli simulati della logica EMA 9/21: non inviano ordini e non modificano il portafoglio principale.</div>
@@ -136,7 +137,7 @@ body{padding:16px 11px 30px}
 
 <section class="card">
 <b>SICUREZZA</b>
-<p class="note">Questa pagina esegue solo paper trading nel browser. Non usa chiavi API private, non invia ordini reali e non effettua prelievi. I dati arrivano dalle API pubbliche Kraken. Il bot della pagina funziona solo mentre la pagina resta aperta; i dati salvati restano su questo browser e dispositivo.</p>
+<p class="note">Il motore automatico gira su Railway e continua a funzionare anche quando questa pagina è chiusa. La dashboard legge il portafoglio e lo storico dal server. I dati di mercato provengono dalle API pubbliche Kraken. Modalità esclusivamente PAPER: non usa chiavi API private e non invia ordini reali. I pulsanti nella sezione test non modificano il portafoglio Railway.</p>
 </section>
 
 </main>
@@ -144,125 +145,82 @@ body{padding:16px 11px 30px}
 <script>
 "use strict";
 
+const API_BASE="https://cooperative-creation-production-1ab641a7.up.railway.app";
+const STATUS_API=API_BASE+"/api/status";
 const OHLC_API="https://api.kraken.com/0/public/OHLC?pair=XBTEUR&interval=15";
 const TICKER_API="https://api.kraken.com/0/public/Ticker?pair=XBTEUR";
-
-const MAIN_KEY="gippeTradePaper_v3";
 const TEST_KEY="gippeTradeTest_v2";
 const CAPITAL=100,SL=.015,TP=.03,POLL=60000;
-
 const $=id=>document.getElementById(id);
 const eur=n=>Number(n).toLocaleString("it-IT",{minimumFractionDigits:2,maximumFractionDigits:2});
-const num=(v,d)=>Number.isFinite(Number(v))?Number(v):d;
-const fee=()=>Math.min(2,Math.max(0,num($("fee").value,.4)))/100;
-const allocation=()=>Math.min(100,Math.max(10,num($("allocation").value,50)))/100;
-
-let s={cash:CAPITAL,btc:0,pos:null,trades:[],last:0,running:false};
-let t={cash:CAPITAL,btc:0,pos:null,trades:[]};
-let price=0,candles=[],timer=null,updating=false;
-
-function load(){
- try{
-  let x=JSON.parse(localStorage.getItem(MAIN_KEY)||"null");
-  if(x&&Number.isFinite(x.cash)&&Number.isFinite(x.btc)){
-   s.cash=Math.max(0,x.cash);
-   s.btc=Math.max(0,x.btc);
-   s.pos=x.pos||null;
-   if(!s.pos)s.btc=0;
-   s.trades=Array.isArray(x.trades)?x.trades.slice(0,100):[];
-   s.last=Number.isFinite(x.last)?x.last:0;
-  }
- }catch(e){console.warn(e)}
-
- try{
-  let x=JSON.parse(localStorage.getItem(TEST_KEY)||"null");
-  if(x&&Number.isFinite(x.cash)&&Number.isFinite(x.btc)&&Array.isArray(x.trades)){
-   t={cash:Math.max(0,x.cash),btc:Math.max(0,x.btc),pos:x.pos||null,trades:x.trades.slice(0,50)};
-  }
- }catch(e){console.warn(e)}
-}
-
-function save(){
- try{
-  localStorage.setItem(MAIN_KEY,JSON.stringify({
-   cash:s.cash,btc:s.btc,pos:s.pos,trades:s.trades,last:s.last
-  }));
- }catch(e){console.warn(e)}
-}
-
-function saveT(){
- try{localStorage.setItem(TEST_KEY,JSON.stringify(t))}
- catch(e){console.warn(e)}
-}
+const safeNum=(v,d=0)=>Number.isFinite(Number(v))?Number(v):d;
+let remote=null,price=0,candles=[],t={cash:CAPITAL,btc:0,pos:null,trades:[]};
+let updating=false,timer=null;
 
 function ema(a,p){
- let k=2/(p+1),v=a[0],out=[v];
- for(let i=1;i<a.length;i++){
-  v=a[i]*k+v*(1-k);
-  out.push(v);
- }
+ const k=2/(p+1);let v=a[0],out=[v];
+ for(let i=1;i<a.length;i++){v=a[i]*k+v*(1-k);out.push(v);}
  return out;
 }
-
 function detectEmaCross(fast,slow){
  if(fast.length<2||slow.length<2)return null;
- let i=fast.length-1;
+ const i=fast.length-1;
  if(fast[i-1]<=slow[i-1]&&fast[i]>slow[i])return "bull";
  if(fast[i-1]>=slow[i-1]&&fast[i]<slow[i])return "bear";
  return null;
 }
-
-function closedCandles(rows){
- return rows.slice(0,-1)
- .map(x=>({time:Number(x[0]),close:Number(x[4])}))
- .filter(x=>x.time>0&&x.close>0);
+async function getJson(url){
+ const r=await fetch(url,{cache:"no-store"});
+ if(!r.ok)throw Error("HTTP "+r.status);
+ const j=await r.json();
+ if(j.error?.length)throw Error(j.error.join(", "));
+ return j;
 }
+function pairKey(o){return Object.keys(o||{}).find(k=>k!=="last");}
 
-function isNewClosedCandle(latestTime,lastTime){
- return Number.isFinite(latestTime)&&latestTime>lastTime;
-}
-
-function isBaseline(lastTime){
- return !lastTime;
-}
-
-function shouldOpenOnBullishSignal(cross,hasPosition,riskClosed){
- return cross==="bull"&&!hasPosition&&!riskClosed;
-}
-
-function netReturn(pos,btc,p,feeRate){
- if(!pos||!(p>0)||!(pos.cost>0))return null;
- return (btc*p*(1-feeRate)-pos.cost)/pos.cost;
-}
-
-function history(){
- let box=$("history");
- box.replaceChildren();
- $("count").textContent=s.trades.length+" operazioni";
-
- if(!s.trades.length){
-  box.textContent="Nessuna operazione effettuata.";
-  return;
- }
-
- s.trades.slice(0,20).forEach(x=>{
-  let r=document.createElement("div");
-  r.className="trade";
-  let b=document.createElement("b");
-  b.className=x.type==="ACQUISTO"?"green":"red";
-  b.textContent=x.type+" · "+x.reason;
-  let d=document.createElement("div");
-  d.textContent=eur(x.price)+" € · "+x.qty.toFixed(8)+" BTC";
-  let f=document.createElement("div");
-  f.textContent="Commissioni: "+eur(x.fee)+" €";
-  r.append(b,d,f);
-
-  if(Number.isFinite(x.pnl)){
-   let p=document.createElement("div");
-   p.className=x.pnl>=0?"green":"red";
-   p.textContent="Risultato: "+(x.pnl>=0?"+":"")+eur(x.pnl)+" €";
-   r.append(p);
+function loadTest(){
+ try{
+  const x=JSON.parse(localStorage.getItem(TEST_KEY)||"null");
+  if(x&&Number.isFinite(x.cash)&&Number.isFinite(x.btc)&&Array.isArray(x.trades)){
+   t={cash:Math.max(0,x.cash),btc:Math.max(0,x.btc),pos:x.pos||null,trades:x.trades.slice(0,50)};
   }
+ }catch(e){console.warn(e);}
+}
+function saveT(){try{localStorage.setItem(TEST_KEY,JSON.stringify(t));}catch(e){console.warn(e);}}
+
+function renderRemote(){
+ if(!remote)return;
+ const cash=safeNum(remote.cash),qty=safeNum(remote.position?.quantity);
+ const equity=safeNum(remote.equity,cash),profit=equity-CAPITAL;
+ $("equity").textContent=eur(equity)+" €";
+ $("profit").textContent=(profit>=0?"+":"")+eur(profit)+" €";
+ $("profit").className="value "+(profit>=0?"green":"red");
+ $("cash").textContent=eur(cash)+" €";
+ $("btc").textContent=qty.toFixed(8);
+ $("status").innerHTML=remote.running?
+  '<span class="dot" style="background:#35d69a"></span>ATTIVO SU RAILWAY':
+  '<span class="dot"></span>FERMO';
+ $("lastCycle").textContent=remote.lastSuccessfulCycle?
+  new Date(remote.lastSuccessfulCycle).toLocaleString("it-IT"):"Non ancora disponibile";
+ $("message").textContent="Motore Railway collegato · controllo ogni 60 secondi · modalità PAPER.";
+ const box=$("history");box.replaceChildren();
+ const trades=Array.isArray(remote.trades)?remote.trades:[];
+ $("count").textContent=trades.length+" operazioni recenti";
+ if(!trades.length){box.textContent="Nessuna operazione registrata.";return;}
+ trades.forEach(x=>{
+  const r=document.createElement("div");r.className="trade";
+  const type=String(x.type||"").toUpperCase();
+  const b=document.createElement("b");
+  b.className=(type==="BUY"||type==="ACQUISTO")?"green":"red";
+  b.textContent=(type==="BUY"?"ACQUISTO":type==="SELL"?"VENDITA":type)+" · "+(x.reason||"");
+  const d=document.createElement("div");
+  d.textContent=eur(safeNum(x.price))+" € · "+safeNum(x.quantity).toFixed(8)+" BTC";
+  r.append(b,d);
+  if(x.pnl!==null&&x.pnl!==undefined){
+   const f=document.createElement("div");f.className=safeNum(x.pnl)>=0?"green":"red";
+   f.textContent="Risultato: "+(safeNum(x.pnl)>=0?"+":"")+eur(safeNum(x.pnl))+" €";r.append(f);
+  }
+  if(x.time){const tm=document.createElement("div");tm.className="muted";tm.textContent=new Date(x.time).toLocaleString("it-IT");r.append(tm);}
   box.append(r);
  });
 }
@@ -270,402 +228,121 @@ function history(){
 function renderT(){
  $("testCash").textContent=eur(t.cash)+" €";
  $("testBtc").textContent=t.btc.toFixed(8);
- let p=t.cash+t.btc*price-CAPITAL;
- $("testPnl").textContent=(p>=0?"+":"")+eur(p)+" €";
- $("testPnl").className=p>=0?"green":"red";
-
- let box=$("testHistory");
- box.replaceChildren();
-
- if(!t.trades.length){
-  box.textContent="Nessun test eseguito.";
-  return;
- }
-
+ const pnl=t.cash+t.btc*price-CAPITAL;
+ $("testPnl").textContent=(pnl>=0?"+":"")+eur(pnl)+" €";
+ $("testPnl").className=pnl>=0?"green":"red";
+ const box=$("testHistory");box.replaceChildren();
+ if(!t.trades.length){box.textContent="Nessun test eseguito.";return;}
  t.trades.slice(0,10).forEach(x=>{
-  let r=document.createElement("div");
-  r.className="trade";
-  r.textContent=x.name+" · "+eur(x.price)+" € · Risultato "+(x.pnl>=0?"+":"")+eur(x.pnl)+" €";
-  box.append(r);
+  const r=document.createElement("div");r.className="trade";
+  r.textContent=x.name+" · "+eur(x.price)+" € · Risultato "+(x.pnl>=0?"+":"")+eur(x.pnl)+" €";box.append(r);
  });
 }
-
-function render(){
- let eq=s.cash+s.btc*price,p=eq-CAPITAL;
- $("equity").textContent=eur(eq)+" €";
- $("profit").textContent=(p>=0?"+":"")+eur(p)+" €";
- $("profit").className="value "+(p>=0?"green":"red");
- $("cash").textContent=eur(s.cash)+" €";
- $("btc").textContent=s.btc.toFixed(8);
- $("price").textContent=price>0?eur(price)+" €":"-- €";
-
- $("status").innerHTML=s.running?
- '<span class="dot" style="background:#35d69a"></span>ATTIVO':
- '<span class="dot"></span>FERMO';
-
- $("start").disabled=s.running;
- $("stop").disabled=!s.running;
- history();
- renderT();
-}
-
 function chart(){
- let c=$("chart"),ctx=c.getContext("2d");
- let w=Math.max(1,c.clientWidth),h=150,r=window.devicePixelRatio||1;
- c.width=w*r;c.height=h*r;
- ctx.setTransform(r,0,0,r,0,0);
- ctx.clearRect(0,0,w,h);
- let a=candles.slice(-80).map(x=>x.close);
- if(a.length<2)return;
- let lo=Math.min(...a),hi=Math.max(...a),range=hi-lo||1;
- ctx.beginPath();
- a.forEach((v,i)=>{
-  let x=i/(a.length-1)*w,y=h-8-(v-lo)/range*(h-16);
-  i?ctx.lineTo(x,y):ctx.moveTo(x,y);
- });
- ctx.strokeStyle="#35d69a";
- ctx.lineWidth=2;
- ctx.stroke();
+ const c=$("chart"),ctx=c.getContext("2d");
+ const w=Math.max(1,c.clientWidth),h=150,r=window.devicePixelRatio||1;
+ c.width=w*r;c.height=h*r;ctx.setTransform(r,0,0,r,0,0);ctx.clearRect(0,0,w,h);
+ const a=candles.slice(-80).map(x=>x.close);if(a.length<2)return;
+ const lo=Math.min(...a),hi=Math.max(...a),range=hi-lo||1;
+ ctx.beginPath();a.forEach((v,i)=>{const x=i/(a.length-1)*w,y=h-8-(v-lo)/range*(h-16);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+ ctx.strokeStyle="#35d69a";ctx.lineWidth=2;ctx.stroke();
 }
-
-function buy(p,reason){
- if(!(p>0)||s.pos||s.cash<=0)return false;
- let budget=s.cash*allocation(),f=budget*fee(),q=(budget-f)/p;
- if(!(q>0))return false;
- s.cash-=budget;
- s.btc=q;
- s.pos={qty:q,cost:budget,entry:p};
- s.trades.unshift({type:"ACQUISTO",reason,price:p,qty:q,fee:f});
- s.trades=s.trades.slice(0,100);
- save();
- return true;
-}
-
-function sell(p,reason){
- if(!(p>0)||!s.pos||s.btc<=0)return false;
- let q=s.btc,g=q*p,f=g*fee(),net=g-f,pnl=net-s.pos.cost;
- s.cash+=net;
- s.trades.unshift({type:"VENDITA",reason,price:p,qty:q,fee:f,pnl});
- s.trades=s.trades.slice(0,100);
- s.btc=0;
- s.pos=null;
- save();
- return true;
-}
-
-function risk(){
- if(!s.running||!s.pos||price<=0)return false;
- let ret=netReturn(s.pos,s.btc,price,fee());
- if(ret<=-SL)return sell(price,"stop loss");
- if(ret>=TP)return sell(price,"take profit");
- return false;
-}
-
-async function getJson(url){
- let r=await fetch(url,{cache:"no-store"});
- if(!r.ok)throw Error("HTTP "+r.status);
- let j=await r.json();
- if(j.error?.length)throw Error(j.error.join(", "));
- return j;
-}
-
-function pairKey(o){
- return Object.keys(o||{}).find(k=>k!=="last");
-}
-
 async function update(){
- if(updating)return;
- updating=true;
- $("message").textContent="Connessione alle API pubbliche Kraken...";
-
+ if(updating)return;updating=true;
+ $("message").textContent="Aggiornamento dati da Railway e Kraken...";
  try{
-  let [o,k]=await Promise.all([getJson(OHLC_API),getJson(TICKER_API)]);
-  let ok=pairKey(o.result),kk=pairKey(k.result);
+  const [api,o,k]=await Promise.all([getJson(STATUS_API),getJson(OHLC_API),getJson(TICKER_API)]);
+  if(api.error)throw Error(api.error);
+  remote=api;
+  const ok=pairKey(o.result),kk=pairKey(k.result);
   if(!ok||!kk)throw Error("Coppia BTC/EUR non restituita da Kraken");
-
-  let last=Number(k.result[kk].c?.[0]);
-  if(!(last>0))throw Error("Prezzo BTC/EUR non valido");
-  price=last;
-
-  let rows=o.result[ok];
+  price=safeNum(k.result[kk].c?.[0]);
+  if(!(price>0))throw Error("Prezzo BTC/EUR non valido");
+  const rows=o.result[ok];
   if(!Array.isArray(rows)||rows.length<23)throw Error("Dati OHLC insufficienti");
-
-  let closed=closedCandles(rows);
-  if(closed.length<22)throw Error("Servono almeno 22 candele chiuse");
-  candles=closed;
-
-  let a=closed.map(x=>x.close),f=ema(a,9),z=ema(a,21),i=a.length-1;
-  $("ema9").textContent=eur(f[i])+" €";
-  $("ema21").textContent=eur(z[i])+" €";
-
-  let cross=detectEmaCross(f,z);
-  let bull=cross==="bull",bear=cross==="bear";
-  let latest=closed[i],riskClosed=risk();
-
-  if(isNewClosedCandle(latest.time,s.last)){
-   if(isBaseline(s.last)){
-    $("signal").textContent="Baseline iniziale";
-    $("message").textContent="Prima lettura completata. Il bot attenderà un nuovo segnale su candela chiusa.";
-   }
-   else if(s.running){
-    if(riskClosed){
-     $("signal").textContent="Posizione chiusa per stop loss/take profit";
-    }
-    else if(s.pos&&bear){
-     sell(price,"incrocio EMA ribassista");
-     $("signal").textContent="Vendita BTC";
-    }
-    else if(shouldOpenOnBullishSignal(cross,!!s.pos,riskClosed)){
-     $("signal").textContent=buy(price,"incrocio EMA rialzista")?"Acquisto BTC":"Acquisto non eseguito";
-    }
-    else{
-     $("signal").textContent="Nessun incrocio";
-    }
-   }
-   else{
-    $("signal").textContent=bull?"Incrocio rialzista (bot fermo)":bear?"Incrocio ribassista (bot fermo)":"Nessun incrocio";
-   }
-
-   s.last=latest.time;
-   save();
-  }
-
-  if(s.pos){
-   let ret=(s.btc*price*(1-fee())-s.pos.cost)/s.pos.cost;
-   $("signal").textContent+=" · Posizione "+(ret>=0?"+":"")+(ret*100).toFixed(2)+"%";
-  }
-
+  candles=rows.slice(0,-1).map(x=>({time:Number(x[0]),close:Number(x[4])})).filter(x=>x.time>0&&x.close>0);
+  const a=candles.map(x=>x.close),f=ema(a,9),z=ema(a,21),i=a.length-1;
+  $("ema9").textContent=eur(f[i])+" €";$("ema21").textContent=eur(z[i])+" €";
+  const cross=detectEmaCross(f,z);
+  $("signal").textContent=cross==="bull"?"Incrocio rialzista rilevato":cross==="bear"?"Incrocio ribassista rilevato":"Nessun nuovo incrocio";
+  $("price").textContent=eur(price)+" €";
   $("market").textContent="KRAKEN · ONLINE";
-
-  if(s.running&&!$("message").textContent.startsWith("Prima lettura")){
-   $("message").textContent="Bot attivo · controllo ogni 60 secondi; segnali EMA su candele chiuse.";
-  }
-  else if(!s.running&&!$("message").textContent.startsWith("Prima lettura")){
-   $("message").textContent="Dati aggiornati. Bot fermo: nessuna operazione automatica.";
-  }
-
-  chart();
-  render();
-
+  renderRemote();chart();renderT();
  }catch(e){
   $("market").textContent="NON CONNESSO";
-  $("message").textContent="Aggiornamento non riuscito: "+e.message+". Premi AGGIORNA DATI per riprovare.";
+  $("message").textContent="Aggiornamento non riuscito: "+e.message+". Riprova tra poco.";
+  $("status").innerHTML='<span class="dot"></span>CONNESSIONE';
   console.error(e);
- }
- finally{
-  updating=false;
- }
+ }finally{updating=false;}
 }
 
 function testBuy(p,label){
  if(!(p>0)||t.pos||t.cash<=0)return false;
- let b=t.cash*allocation(),f=b*fee(),q=(b-f)/p;
+ const budget=t.cash*.5,fee=budget*.004,q=(budget-fee)/p;
  if(!(q>0))return false;
- t.cash-=b;
- t.btc=q;
- t.pos={qty:q,cost:b,entry:p};
- $("testMessage").textContent=label+" aperto a "+eur(p)+" €.";
- return true;
+ t.cash-=budget;t.btc=q;t.pos={qty:q,cost:budget,entry:p};
+ $("testMessage").textContent=label+" aperto a "+eur(p)+" €.";return true;
 }
-
 function testSell(p,label){
  if(!(p>0)||!t.pos||t.btc<=0)return false;
- let g=t.btc*p,f=g*fee(),pnl=g-f-t.pos.cost;
- t.cash+=g-f;
- t.trades.unshift({name:label,price:p,pnl});
- t.trades=t.trades.slice(0,50);
- t.btc=0;
- t.pos=null;
- $("testMessage").textContent=label+" completato. Risultato: "+(pnl>=0?"+":"")+eur(pnl)+" €.";
- return true;
+ const gross=t.btc*p,fee=gross*.004,pnl=gross-fee-t.pos.cost;
+ t.cash+=gross-fee;t.trades.unshift({name:label,price:p,pnl});t.trades=t.trades.slice(0,50);
+ t.btc=0;t.pos=null;$("testMessage").textContent=label+" completato. Risultato: "+(pnl>=0?"+":"")+eur(pnl)+" €.";return true;
 }
-
 $("testBuy").addEventListener("click",()=>{
- if(!price){
-  $("testMessage").textContent="Prima aggiorna i dati Kraken: serve un prezzo.";
-  return;
- }
- if(!testBuy(price,"TEST ACQUISTO")){
-  $("testMessage").textContent="Acquisto non eseguito: controlla saldo o posizione aperta.";
- }
- saveT();
- renderT();
+ if(!price){$("testMessage").textContent="Prima aggiorna i dati Kraken.";return;}
+ if(!testBuy(price,"TEST ACQUISTO"))$("testMessage").textContent="Acquisto non eseguito: controlla saldo o posizione aperta.";
+ saveT();renderT();
 });
-
 $("testSell").addEventListener("click",()=>{
- if(!price){
-  $("testMessage").textContent="Prima aggiorna i dati Kraken.";
-  return;
- }
- if(!testSell(price,"TEST VENDITA")){
-  $("testMessage").textContent="Non c'è una posizione test aperta. Esegui prima TEST ACQUISTO.";
- }
- saveT();
- renderT();
+ if(!price){$("testMessage").textContent="Prima aggiorna i dati Kraken.";return;}
+ if(!testSell(price,"TEST VENDITA"))$("testMessage").textContent="Non c'è una posizione test aperta. Esegui prima TEST ACQUISTO.";
+ saveT();renderT();
 });
-
 $("testStop").addEventListener("click",()=>{
- if(!price){
-  $("testMessage").textContent="Prima aggiorna i dati Kraken.";
-  return;
- }
- if(t.pos){
-  $("testMessage").textContent="Chiudi prima la posizione test o esegui RESET TEST.";
-  return;
- }
- if(testBuy(price,"APERTURA PROVA STOP LOSS")){
-  testSell(t.pos.entry*(1-SL-.002),"TEST STOP LOSS");
-  saveT();
-  renderT();
- }
+ if(!price){$("testMessage").textContent="Prima aggiorna i dati Kraken.";return;}
+ if(t.pos){$("testMessage").textContent="Chiudi prima la posizione test o esegui RESET TEST.";return;}
+ if(testBuy(price,"APERTURA PROVA STOP LOSS")){testSell(t.pos.entry*(1-SL-.002),"TEST STOP LOSS");saveT();renderT();}
 });
-
 $("testTake").addEventListener("click",()=>{
- if(!price){
-  $("testMessage").textContent="Prima aggiorna i dati Kraken.";
-  return;
- }
- if(t.pos){
-  $("testMessage").textContent="Chiudi prima la posizione test o esegui RESET TEST.";
-  return;
- }
- if(testBuy(price,"APERTURA PROVA TAKE PROFIT")){
-  testSell(t.pos.entry*(1+TP+.005),"TEST TAKE PROFIT");
-  saveT();
-  renderT();
- }
+ if(!price){$("testMessage").textContent="Prima aggiorna i dati Kraken.";return;}
+ if(t.pos){$("testMessage").textContent="Chiudi prima la posizione test o esegui RESET TEST.";return;}
+ if(testBuy(price,"APERTURA PROVA TAKE PROFIT")){testSell(t.pos.entry*(1+TP+.005),"TEST TAKE PROFIT");saveT();renderT();}
 });
-
 function runAutomatedTests(){
- const results=[];
- const check=(name,ok,detail)=>results.push({name,ok:!!ok,detail:detail||""});
- const feeRate=.004,allocationRate=.5,startCash=100,entry=50000;
-
- function fresh(){
-  return {cash:startCash,btc:0,pos:null};
- }
-
- function simBuy(x,p){
-  if(!(p>0)||x.pos||x.cash<=0)return false;
-  const budget=x.cash*allocationRate;
-  const commission=budget*feeRate;
-  const qty=(budget-commission)/p;
-  if(!(qty>0))return false;
-  x.cash-=budget;
-  x.btc=qty;
-  x.pos={qty,cost:budget,entry:p};
-  return true;
- }
-
- function simSell(x,p){
-  if(!(p>0)||!x.pos||x.btc<=0)return null;
-  const gross=x.btc*p;
-  const commission=gross*feeRate;
-  const net=gross-commission;
-  const pnl=net-x.pos.cost;
-  x.cash+=net;
-  x.btc=0;
-  x.pos=null;
-  return {pnl,commission,net};
- }
-
+ const results=[],check=(name,ok,detail)=>results.push({name,ok:!!ok,detail:detail||""});
+ const fee=.004,allocation=.5,entry=50000;
+ function fresh(){return {cash:100,btc:0,pos:null};}
+ function simBuy(x,p){if(!(p>0)||x.pos||x.cash<=0)return false;const b=x.cash*allocation,q=(b-b*fee)/p;x.cash-=b;x.btc=q;x.pos={qty:q,cost:b,entry:p};return true;}
+ function simSell(x,p){if(!(p>0)||!x.pos||x.btc<=0)return null;const gross=x.btc*p,net=gross-gross*fee,pnl=net-x.pos.cost;x.cash+=net;x.btc=0;x.pos=null;return {pnl};}
  const a=fresh(),bought=simBuy(a,entry);
-
- check("Acquisto simulato",bought&&a.cash===50&&a.btc>0&&!!a.pos,"Acquista il 50% del capitale e calcola le commissioni.");
-
- check("Blocco doppio acquisto",simBuy(a,entry)===false,"Non deve aprire una seconda posizione.");
-
+ check("Acquisto simulato",bought&&a.cash===50&&a.btc>0&&!!a.pos);
+ check("Blocco doppio acquisto",simBuy(a,entry)===false);
  const sold=simSell(a,entry*1.01);
-
- check("Vendita e commissioni",!!sold&&a.btc===0&&!a.pos&&sold.commission>0&&Math.abs((a.cash-100)-sold.pnl)<1e-8,"Chiude la posizione e registra il risultato netto.");
-
- check("Blocco vendita senza posizione",simSell(a,entry)===null,"Non deve vendere se non esiste una posizione aperta.");
-
- const sl=fresh();
- simBuy(sl,entry);
- const slPrice=sl.pos.cost*(1-SL)/(sl.btc*(1-feeRate));
-
- check("Soglia stop loss",netReturn(sl.pos,sl.btc,slPrice,feeRate)<=-SL+1e-10,"La perdita netta raggiunge la soglia dell'1,5%.");
-
- const tp=fresh();
- simBuy(tp,entry);
- const tpPrice=tp.pos.cost*(1+TP)/(tp.btc*(1-feeRate));
-
- check("Soglia take profit",netReturn(tp.pos,tp.btc,tpPrice,feeRate)>=TP-1e-10,"Il guadagno netto raggiunge la soglia del 3%.");
-
- check("Incrocio EMA rialzista",detectEmaCross([10,12],[11,11.5])==="bull","Riconosce quando EMA 9 passa sopra EMA 21.");
-
- check("Incrocio EMA ribassista",detectEmaCross([12,10],[11,10.5])==="bear","Riconosce quando EMA 9 passa sotto EMA 21.");
-
- check("Nessun falso incrocio",detectEmaCross([12,13],[10,11])===null,"Non segnala un incrocio se le medie restano nello stesso ordine.");
-
- check("Nessuna riapertura dopo stop/take",!shouldOpenOnBullishSignal("bull",false,true)&&shouldOpenOnBullishSignal("bull",false,false),"Dopo una chiusura per rischio non riapre nella stessa verifica.");
-
+ check("Vendita e commissioni",!!sold&&a.btc===0&&!a.pos&&Math.abs((a.cash-100)-sold.pnl)<1e-8);
+ check("Blocco vendita senza posizione",simSell(a,entry)===null);
+ const sl=fresh();simBuy(sl,entry);const slPrice=sl.pos.cost*(1-SL)/(sl.btc*(1-fee));
+ check("Soglia stop loss",(sl.btc*slPrice*(1-fee)-sl.pos.cost)/sl.pos.cost<=-SL+1e-10);
+ const tp=fresh();simBuy(tp,entry);const tpPrice=tp.pos.cost*(1+TP)/(tp.btc*(1-fee));
+ check("Soglia take profit",(tp.btc*tpPrice*(1-fee)-tp.pos.cost)/tp.pos.cost>=TP-1e-10);
+ check("Incrocio EMA rialzista",detectEmaCross([10,12],[11,11.5])==="bull");
+ check("Incrocio EMA ribassista",detectEmaCross([12,10],[11,10.5])==="bear");
+ check("Nessun falso incrocio",detectEmaCross([12,13],[10,11])===null);
  const rows=[[100,0,0,0,100],[200,0,0,0,101],[300,0,0,0,102]];
- const closed=closedCandles(rows);
-
- check("Esclusione candela aperta",closed.length===2&&closed[1].time===200,"Usa solo candele chiuse, non quella ancora in formazione.");
-
- check("Una sola elaborazione per candela",isNewClosedCandle(300,200)&&!isNewClosedCandle(300,300),"Non ripete il segnale sulla stessa candela.");
-
- check("Baseline senza segnale retroattivo",isBaseline(0)&&!isBaseline(200),"La prima lettura viene usata come riferimento; il codice non entra sulla baseline.");
-
- const before={
-  cash:s.cash,
-  btc:s.btc,
-  pos:JSON.stringify(s.pos),
-  trades:s.trades.length,
-  last:s.last
- };
-
- check("Portafoglio principale intatto",s.cash===before.cash&&s.btc===before.btc&&JSON.stringify(s.pos)===before.pos&&s.trades.length===before.trades&&s.last===before.last,"I test non modificano saldo, posizione o storico principale.");
-
- const passed=results.filter(x=>x.ok).length;
- const failed=results.length-passed;
- const box=$("autoTestResults");
- box.replaceChildren();
-
- const summary=document.createElement("b");
- summary.textContent=`Esito: ${passed}/${results.length} controlli superati`;
- summary.className=failed?"red":"green";
- box.append(summary);
-
- results.forEach(x=>{
-  const row=document.createElement("div");
-  row.style.marginTop="7px";
-  row.textContent=(x.ok?"✓ ":"✗ ")+x.name+(x.detail?" — "+x.detail:"");
-  row.className=x.ok?"green":"red";
-  box.append(row);
- });
+ const closed=rows.slice(0,-1).map(x=>({time:Number(x[0]),close:Number(x[4])}));
+ check("Esclusione candela aperta",closed.length===2&&closed[1].time===200);
+ const passed=results.filter(x=>x.ok).length,failed=results.length-passed,box=$("autoTestResults");box.replaceChildren();
+ const summary=document.createElement("b");summary.textContent=`Esito: ${passed}/${results.length} controlli superati`;summary.className=failed?"red":"green";box.append(summary);
+ results.forEach(x=>{const row=document.createElement("div");row.style.marginTop="7px";row.textContent=(x.ok?"✓ ":"✗ ")+x.name+(x.detail?" — "+x.detail:"");row.className=x.ok?"green":"red";box.append(row);});
 }
-
+$("testReset").addEventListener("click",()=>{
+ t={cash:CAPITAL,btc:0,pos:null,trades:[]};saveT();renderT();
+ $("testMessage").textContent="Portafoglio test azzerato. Il portafoglio Railway non è stato modificato.";
+});
 $("runAutoTests").addEventListener("click",runAutomatedTests);
 $("refresh").addEventListener("click",update);
-
-$("start").addEventListener("click",async()=>{
- if(s.running)return;
- s.running=true;
- render();
- await update();
- if(s.running&&!timer)timer=setInterval(update,POLL);
-});
-
-$("stop").addEventListener("click",()=>{
- s.running=false;
- if(timer)clearInterval(timer);
- timer=null;
- $("message").textContent="Bot fermo. Portafoglio e storico salvati in questo browser.";
- save();
- render();
-});
-
-$("fee").addEventListener("change",render);
-$("allocation").addEventListener("change",render);
 window.addEventListener("resize",chart);
-
-load();
-render();
-update();
+loadTest();renderT();update();timer=setInterval(update,POLL);
 </script>
 </body>
 </html>
