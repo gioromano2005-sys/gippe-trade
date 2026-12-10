@@ -1,3 +1,4 @@
+
 name: GIPPE TRADE - Motore automatico virtuale
 
 on:
@@ -51,22 +52,33 @@ jobs:
                 body: JSON.stringify({
                   chat_id: chat,
                   text: message
-                })
+                }),
+                signal: AbortSignal.timeout(15000)
               }
             );
+
+            if (!response.ok) {
+              throw new Error(`Telegram HTTP ${response.status}`);
+            }
 
             const result = await response.json();
 
             if (!result.ok) {
-              throw new Error("Errore invio Telegram");
+              throw new Error("Invio Telegram non riuscito");
             }
           }
 
           async function getKraken(url) {
-            const response = await fetch(url);
-            if (!response.ok) throw new Error("Errore collegamento Kraken");
+            const response = await fetch(url, {
+              signal: AbortSignal.timeout(15000)
+            });
+
+            if (!response.ok) {
+              throw new Error("Errore collegamento Kraken");
+            }
 
             const data = await response.json();
+
             if (data.error?.length) {
               throw new Error(data.error.join(", "));
             }
@@ -100,21 +112,13 @@ jobs:
             const quantity = (budget - fee) / price;
 
             state.cash -= budget;
+
             state.position = {
               entry: price,
               quantity,
               cost: budget,
               openedAt: new Date().toISOString()
             };
-
-            const message =
-              `🟢 GIPPE TRADE - ACQUISTO VIRTUALE\n` +
-              `BTC/EUR: ${price.toFixed(2)} €\n` +
-              `Quantità: ${quantity.toFixed(8)} BTC\n` +
-              `Capitale utilizzato: ${budget.toFixed(2)} €\n` +
-              `Commissione stimata: ${fee.toFixed(2)} €\n` +
-              `Motivo: ${reason}\n` +
-              `Saldo residuo: ${state.cash.toFixed(2)} €`;
 
             state.trades.push({
               type: "BUY",
@@ -124,7 +128,15 @@ jobs:
               reason
             });
 
-            return message;
+            return (
+              `🟢 GIPPE TRADE - ACQUISTO VIRTUALE\n` +
+              `BTC/EUR: ${price.toFixed(2)} €\n` +
+              `Quantità: ${quantity.toFixed(8)} BTC\n` +
+              `Capitale utilizzato: ${budget.toFixed(2)} €\n` +
+              `Commissione stimata: ${fee.toFixed(2)} €\n` +
+              `Motivo: ${reason}\n` +
+              `Saldo residuo: ${state.cash.toFixed(2)} €`
+            );
           }
 
           function sell(state, price, reason) {
@@ -139,14 +151,6 @@ jobs:
             state.cash += net;
             state.position = null;
 
-            const message =
-              `🔴 GIPPE TRADE - VENDITA VIRTUALE\n` +
-              `BTC/EUR: ${price.toFixed(2)} €\n` +
-              `Risultato netto: ${pnl.toFixed(2)} €\n` +
-              `Commissione stimata: ${fee.toFixed(2)} €\n` +
-              `Motivo: ${reason}\n` +
-              `Saldo: ${state.cash.toFixed(2)} €`;
-
             state.trades.push({
               type: "SELL",
               price,
@@ -155,7 +159,14 @@ jobs:
               reason
             });
 
-            return message;
+            return (
+              `🔴 GIPPE TRADE - VENDITA VIRTUALE\n` +
+              `BTC/EUR: ${price.toFixed(2)} €\n` +
+              `Risultato netto: ${pnl.toFixed(2)} €\n` +
+              `Commissione stimata: ${fee.toFixed(2)} €\n` +
+              `Motivo: ${reason}\n` +
+              `Saldo: ${state.cash.toFixed(2)} €`
+            );
           }
 
           async function main() {
@@ -168,6 +179,15 @@ jobs:
                   lastProcessedCandle: null
                 };
 
+            if (
+              !Number.isFinite(state.cash) ||
+              !Array.isArray(state.trades) ||
+              !("position" in state) ||
+              !("lastProcessedCandle" in state)
+            ) {
+              throw new Error("Portafoglio virtuale non valido");
+            }
+
             const ohlc = await getKraken(
               "https://api.kraken.com/0/public/OHLC?pair=XBTEUR&interval=15"
             );
@@ -179,6 +199,10 @@ jobs:
             const pairKey = Object.keys(ohlc).find(k => k !== "last");
             const tickerKey = Object.keys(ticker)[0];
 
+            if (!pairKey || !tickerKey) {
+              throw new Error("Risposta Kraken incompleta");
+            }
+
             const candles = ohlc[pairKey]
               .slice(0, -1)
               .map(c => ({
@@ -188,7 +212,12 @@ jobs:
 
             const price = Number(ticker[tickerKey].c[0]);
 
-            if (candles.length < 30 || !Number.isFinite(price)) {
+            if (
+              candles.length < 30 ||
+              !Number.isFinite(price) ||
+              price <= 0 ||
+              candles.some(c => !Number.isFinite(c.close) || c.close <= 0)
+            ) {
               throw new Error("Dati Kraken insufficienti o non validi");
             }
 
@@ -199,8 +228,9 @@ jobs:
             const messages = [];
 
             // Primo avvio: crea una base senza operazioni retroattive.
-            if (state.lastProcessedCandle === null) {
-              state.lastProcessedCandle = candles[candles.length - 1].time;
+            if (state.lastProcessedCandle == null) {
+              state.lastProcessedCandle =
+                candles[candles.length - 1].time;
 
               messages.push(
                 "🚀 GIPPE TRADE\n" +
@@ -211,35 +241,26 @@ jobs:
                 "Nessun ordine reale."
               );
             } else {
-              // Controllo stop loss e take profit sul prezzo corrente.
-              if (state.position) {
-                const pos = state.position;
-                const netValue = pos.quantity * price * (1 - FEE);
-                const netReturn = (netValue - pos.cost) / pos.cost;
-
-                if (netReturn <= -STOP_LOSS) {
-                  const msg = sell(state, price, "STOP LOSS");
-                  if (msg) messages.push(msg);
-                } else if (netReturn >= TAKE_PROFIT) {
-                  const msg = sell(state, price, "TAKE PROFIT");
-                  if (msg) messages.push(msg);
-                }
-              }
-
-              // Recupera le candele nuove non ancora elaborate.
               const previousIndex = candles.findIndex(
                 c => c.time === state.lastProcessedCandle
               );
 
               if (previousIndex === -1) {
-                state.lastProcessedCandle = candles[candles.length - 1].time;
+                state.lastProcessedCandle =
+                  candles[candles.length - 1].time;
+
                 messages.push(
                   "⚠️ GIPPE TRADE\n" +
-                  "Non trovo più la candela salvata nello storico Kraken.\n" +
+                  "Candela salvata non più presente nello storico Kraken.\n" +
                   "Nuova base impostata senza operazioni retroattive."
                 );
               } else {
-                for (let i = previousIndex + 1; i < candles.length; i++) {
+                // Elabora le nuove candele chiuse in ordine cronologico.
+                for (
+                  let i = previousIndex + 1;
+                  i < candles.length;
+                  i++
+                ) {
                   const bullish =
                     e9[i - 1] <= e21[i - 1] &&
                     e9[i] > e21[i];
@@ -254,6 +275,7 @@ jobs:
                       candles[i].close,
                       "Incrocio EMA rialzista"
                     );
+
                     if (msg) messages.push(msg);
                   }
 
@@ -263,26 +285,53 @@ jobs:
                       candles[i].close,
                       "Incrocio EMA ribassista"
                     );
+
                     if (msg) messages.push(msg);
                   }
 
                   state.lastProcessedCandle = candles[i].time;
                 }
               }
+
+              // Controlla stop loss e take profit sul prezzo corrente.
+              if (state.position) {
+                const pos = state.position;
+                const netValue = pos.quantity * price * (1 - FEE);
+                const netReturn = (netValue - pos.cost) / pos.cost;
+
+                if (netReturn <= -STOP_LOSS) {
+                  const msg = sell(state, price, "STOP LOSS");
+                  if (msg) messages.push(msg);
+                } else if (netReturn >= TAKE_PROFIT) {
+                  const msg = sell(state, price, "TAKE PROFIT");
+                  if (msg) messages.push(msg);
+                }
+              }
             }
 
             state.trades = state.trades.slice(-100);
-            save(state);
 
-            for (const message of messages) {
-              await telegram(message);
-            }
+            // SALVATAGGIO PRIMA DI TELEGRAM.
+            save(state);
 
             console.log("Controllo completato.");
             console.log("Prezzo BTC/EUR:", price);
             console.log("Saldo virtuale:", state.cash);
             console.log("Posizione aperta:", !!state.position);
             console.log("Operazioni registrate:", state.trades.length);
+
+            // Le notifiche non devono bloccare il motore o il salvataggio.
+            for (const message of messages) {
+              try {
+                await telegram(message);
+                console.log("Notifica Telegram inviata.");
+              } catch (error) {
+                console.error(
+                  "Notifica Telegram non inviata:",
+                  error.message
+                );
+              }
+            }
           }
 
           main().catch(error => {
