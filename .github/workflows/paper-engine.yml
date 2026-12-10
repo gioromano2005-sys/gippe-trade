@@ -1,4 +1,3 @@
-
 name: GIPPE TRADE - Motore automatico virtuale
 
 on:
@@ -19,7 +18,7 @@ jobs:
 
     steps:
       - name: Scarica il progetto
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Avvia motore virtuale
         env:
@@ -39,50 +38,24 @@ jobs:
           async function telegram(message) {
             const token = process.env.TELEGRAM_BOT_TOKEN;
             const chat = process.env.TELEGRAM_CHAT_ID;
+            if (!token || !chat) throw new Error("Credenziali Telegram mancanti nei Secrets GitHub");
 
-            if (!token || !chat) {
-              throw new Error("Credenziali Telegram mancanti");
-            }
-
-            const response = await fetch(
-              `https://api.telegram.org/bot${token}/sendMessage`,
-              {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  chat_id: chat,
-                  text: message
-                }),
-                signal: AbortSignal.timeout(15000)
-              }
-            );
-
-            if (!response.ok) {
-              throw new Error(`Telegram HTTP ${response.status}`);
-            }
-
+            const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ chat_id: chat, text: message }),
+              signal: AbortSignal.timeout(15000)
+            });
+            if (!response.ok) throw new Error(`Telegram HTTP ${response.status}`);
             const result = await response.json();
-
-            if (!result.ok) {
-              throw new Error("Invio Telegram non riuscito");
-            }
+            if (!result.ok) throw new Error("Invio Telegram non riuscito");
           }
 
           async function getKraken(url) {
-            const response = await fetch(url, {
-              signal: AbortSignal.timeout(15000)
-            });
-
-            if (!response.ok) {
-              throw new Error("Errore collegamento Kraken");
-            }
-
+            const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
+            if (!response.ok) throw new Error(`Errore collegamento Kraken: HTTP ${response.status}`);
             const data = await response.json();
-
-            if (data.error?.length) {
-              throw new Error(data.error.join(", "));
-            }
-
+            if (data.error?.length) throw new Error(data.error.join(", "));
             return data.result;
           }
 
@@ -90,228 +63,152 @@ jobs:
             const k = 2 / (period + 1);
             let current = values[0];
             const result = [current];
-
             for (let i = 1; i < values.length; i++) {
               current = values[i] * k + current * (1 - k);
               result.push(current);
             }
-
             return result;
+          }
+
+          function validateState(state) {
+            if (!state || typeof state !== "object") throw new Error("Portafoglio virtuale non valido");
+            if (!Number.isFinite(state.cash) || state.cash < 0) throw new Error("Saldo virtuale non valido");
+            if (!Array.isArray(state.trades)) throw new Error("Storico operazioni non valido");
+            if (!(state.lastProcessedCandle === null || Number.isFinite(state.lastProcessedCandle))) {
+              throw new Error("Riferimento ultima candela non valido");
+            }
+            if (state.position !== null) {
+              const p = state.position;
+              if (!p || !Number.isFinite(p.entry) || p.entry <= 0 ||
+                  !Number.isFinite(p.quantity) || p.quantity <= 0 ||
+                  !Number.isFinite(p.cost) || p.cost <= 0 ||
+                  typeof p.openedAt !== "string") {
+                throw new Error("Posizione virtuale non valida: salvataggio interrotto per sicurezza");
+              }
+            }
           }
 
           function save(state) {
             fs.mkdirSync("state", { recursive: true });
-            fs.writeFileSync(FILE, JSON.stringify(state, null, 2));
+            const temp = `${FILE}.tmp`;
+            fs.writeFileSync(temp, JSON.stringify(state, null, 2));
+            fs.renameSync(temp, FILE);
           }
 
           function buy(state, price, reason) {
             if (state.position || state.cash <= 0) return null;
-
             const budget = state.cash * ALLOCATION;
             const fee = budget * FEE;
             const quantity = (budget - fee) / price;
+            if (!Number.isFinite(quantity) || quantity <= 0) throw new Error("Quantità di acquisto non valida");
 
             state.cash -= budget;
-
             state.position = {
               entry: price,
               quantity,
               cost: budget,
               openedAt: new Date().toISOString()
             };
-
             state.trades.push({
-              type: "BUY",
-              price,
-              quantity,
-              time: new Date().toISOString(),
-              reason
+              type: "BUY", price, quantity,
+              time: new Date().toISOString(), reason
             });
 
-            return (
-              `🟢 GIPPE TRADE - ACQUISTO VIRTUALE\n` +
-              `BTC/EUR: ${price.toFixed(2)} €\n` +
-              `Quantità: ${quantity.toFixed(8)} BTC\n` +
-              `Capitale utilizzato: ${budget.toFixed(2)} €\n` +
-              `Commissione stimata: ${fee.toFixed(2)} €\n` +
-              `Motivo: ${reason}\n` +
-              `Saldo residuo: ${state.cash.toFixed(2)} €`
-            );
+            return `🟢 GIPPE TRADE - ACQUISTO VIRTUALE\nBTC/EUR: ${price.toFixed(2)} €\nQuantità: ${quantity.toFixed(8)} BTC\nCapitale utilizzato: ${budget.toFixed(2)} €\nCommissione stimata: ${fee.toFixed(2)} €\nMotivo: ${reason}\nSaldo residuo: ${state.cash.toFixed(2)} €\nModalità: SIMULAZIONE - nessun ordine reale.`;
           }
 
           function sell(state, price, reason) {
             if (!state.position) return null;
-
             const position = state.position;
             const gross = position.quantity * price;
             const fee = gross * FEE;
             const net = gross - fee;
             const pnl = net - position.cost;
-
             state.cash += net;
             state.position = null;
-
             state.trades.push({
-              type: "SELL",
-              price,
-              pnl,
-              time: new Date().toISOString(),
-              reason
+              type: "SELL", price, quantity: position.quantity, pnl,
+              time: new Date().toISOString(), reason
             });
-
-            return (
-              `🔴 GIPPE TRADE - VENDITA VIRTUALE\n` +
-              `BTC/EUR: ${price.toFixed(2)} €\n` +
-              `Risultato netto: ${pnl.toFixed(2)} €\n` +
-              `Commissione stimata: ${fee.toFixed(2)} €\n` +
-              `Motivo: ${reason}\n` +
-              `Saldo: ${state.cash.toFixed(2)} €`
-            );
+            return `🔴 GIPPE TRADE - VENDITA VIRTUALE\nBTC/EUR: ${price.toFixed(2)} €\nQuantità: ${position.quantity.toFixed(8)} BTC\nRisultato netto: ${pnl.toFixed(2)} €\nCommissione stimata: ${fee.toFixed(2)} €\nMotivo: ${reason}\nSaldo: ${state.cash.toFixed(2)} €\nModalità: SIMULAZIONE - nessun ordine reale.`;
           }
 
           async function main() {
             const state = fs.existsSync(FILE)
               ? JSON.parse(fs.readFileSync(FILE, "utf8"))
-              : {
-                  cash: CAPITAL,
-                  position: null,
-                  trades: [],
-                  lastProcessedCandle: null
-                };
+              : { cash: CAPITAL, position: null, trades: [], lastProcessedCandle: null };
+            validateState(state);
 
-            if (
-              !Number.isFinite(state.cash) ||
-              !Array.isArray(state.trades) ||
-              !("position" in state) ||
-              !("lastProcessedCandle" in state)
-            ) {
-              throw new Error("Portafoglio virtuale non valido");
-            }
-
-            const ohlc = await getKraken(
-              "https://api.kraken.com/0/public/OHLC?pair=XBTEUR&interval=15"
-            );
-
-            const ticker = await getKraken(
-              "https://api.kraken.com/0/public/Ticker?pair=XBTEUR"
-            );
+            const [ohlc, ticker] = await Promise.all([
+              getKraken("https://api.kraken.com/0/public/OHLC?pair=XBTEUR&interval=15"),
+              getKraken("https://api.kraken.com/0/public/Ticker?pair=XBTEUR")
+            ]);
 
             const pairKey = Object.keys(ohlc).find(k => k !== "last");
             const tickerKey = Object.keys(ticker)[0];
+            if (!pairKey || !tickerKey) throw new Error("Risposta Kraken incompleta");
 
-            if (!pairKey || !tickerKey) {
-              throw new Error("Risposta Kraken incompleta");
-            }
-
-            const candles = ohlc[pairKey]
-              .slice(0, -1)
-              .map(c => ({
-                time: Number(c[0]),
-                close: Number(c[4])
-              }));
-
+            const candles = ohlc[pairKey].slice(0, -1).map(c => ({
+              time: Number(c[0]), close: Number(c[4])
+            }));
             const price = Number(ticker[tickerKey].c[0]);
-
-            if (
-              candles.length < 30 ||
-              !Number.isFinite(price) ||
-              price <= 0 ||
-              candles.some(c => !Number.isFinite(c.close) || c.close <= 0)
-            ) {
+            if (candles.length < 30 || !Number.isFinite(price) || price <= 0 ||
+                candles.some(c => !Number.isFinite(c.time) || !Number.isFinite(c.close) || c.close <= 0)) {
               throw new Error("Dati Kraken insufficienti o non validi");
             }
 
             const closes = candles.map(c => c.close);
             const e9 = ema(closes, 9);
             const e21 = ema(closes, 21);
-
             const messages = [];
 
-            // Primo avvio: crea una base senza operazioni retroattive.
-            if (state.lastProcessedCandle == null) {
-              state.lastProcessedCandle =
-                candles[candles.length - 1].time;
-
+            // Prima esecuzione: crea una base senza generare segnali retroattivi.
+            if (state.lastProcessedCandle === null) {
+              state.lastProcessedCandle = candles[candles.length - 1].time;
               messages.push(
-                "🚀 GIPPE TRADE\n" +
-                "Motore virtuale avviato.\n" +
-                "Capitale iniziale: 100 €\n" +
-                "Mercato: BTC/EUR\n" +
-                "Strategia: EMA 9/21 - 15 minuti\n" +
-                "Nessun ordine reale."
+                "🚀 GIPPE TRADE\nMotore virtuale avviato.\nCapitale iniziale: 100 €\nMercato: BTC/EUR\nStrategia: EMA 9/21 - 15 minuti\nControllo: ogni 5 minuti\nNessun ordine reale."
               );
             } else {
-              const previousIndex = candles.findIndex(
-                c => c.time === state.lastProcessedCandle
-              );
-
+              const previousIndex = candles.findIndex(c => c.time === state.lastProcessedCandle);
               if (previousIndex === -1) {
-                state.lastProcessedCandle =
-                  candles[candles.length - 1].time;
-
+                // Se Kraken non restituisce più la candela salvata, riallinea la base.
+                // Il controllo SL/TP viene comunque eseguito più sotto.
+                state.lastProcessedCandle = candles[candles.length - 1].time;
                 messages.push(
-                  "⚠️ GIPPE TRADE\n" +
-                  "Candela salvata non più presente nello storico Kraken.\n" +
-                  "Nuova base impostata senza operazioni retroattive."
+                  "⚠️ GIPPE TRADE\nLa candela salvata non è più nello storico Kraken.\nNuova base impostata senza operazioni retroattive."
                 );
               } else {
-                // Elabora le nuove candele chiuse in ordine cronologico.
-                for (
-                  let i = previousIndex + 1;
-                  i < candles.length;
-                  i++
-                ) {
-                  const bullish =
-                    e9[i - 1] <= e21[i - 1] &&
-                    e9[i] > e21[i];
-
-                  const bearish =
-                    e9[i - 1] >= e21[i - 1] &&
-                    e9[i] < e21[i];
+                for (let i = previousIndex + 1; i < candles.length; i++) {
+                  const bullish = e9[i - 1] <= e21[i - 1] && e9[i] > e21[i];
+                  const bearish = e9[i - 1] >= e21[i - 1] && e9[i] < e21[i];
 
                   if (bullish && !state.position) {
-                    const msg = buy(
-                      state,
-                      candles[i].close,
-                      "Incrocio EMA rialzista"
-                    );
-
-                    if (msg) messages.push(msg);
+                    const message = buy(state, candles[i].close, "Incrocio EMA rialzista");
+                    if (message) messages.push(message);
+                  } else if (bearish && state.position) {
+                    const message = sell(state, candles[i].close, "Incrocio EMA ribassista");
+                    if (message) messages.push(message);
                   }
-
-                  if (bearish && state.position) {
-                    const msg = sell(
-                      state,
-                      candles[i].close,
-                      "Incrocio EMA ribassista"
-                    );
-
-                    if (msg) messages.push(msg);
-                  }
-
                   state.lastProcessedCandle = candles[i].time;
-                }
-              }
-
-              // Controlla stop loss e take profit sul prezzo corrente.
-              if (state.position) {
-                const pos = state.position;
-                const netValue = pos.quantity * price * (1 - FEE);
-                const netReturn = (netValue - pos.cost) / pos.cost;
-
-                if (netReturn <= -STOP_LOSS) {
-                  const msg = sell(state, price, "STOP LOSS");
-                  if (msg) messages.push(msg);
-                } else if (netReturn >= TAKE_PROFIT) {
-                  const msg = sell(state, price, "TAKE PROFIT");
-                  if (msg) messages.push(msg);
                 }
               }
             }
 
-            state.trades = state.trades.slice(-100);
+            // Controllo rischio SEMPRE, anche al primo avvio o dopo riallineamento storico.
+            if (state.position) {
+              const positionValueNet = state.position.quantity * price * (1 - FEE);
+              const netReturn = (positionValueNet - state.position.cost) / state.position.cost;
+              if (netReturn <= -STOP_LOSS) {
+                const message = sell(state, price, "STOP LOSS");
+                if (message) messages.push(message);
+              } else if (netReturn >= TAKE_PROFIT) {
+                const message = sell(state, price, "TAKE PROFIT");
+                if (message) messages.push(message);
+              }
+            }
 
-            // SALVATAGGIO PRIMA DI TELEGRAM.
+            state.trades = state.trades.slice(-100);
+            validateState(state);
             save(state);
 
             console.log("Controllo completato.");
@@ -319,17 +216,15 @@ jobs:
             console.log("Saldo virtuale:", state.cash);
             console.log("Posizione aperta:", !!state.position);
             console.log("Operazioni registrate:", state.trades.length);
+            console.log("Ultima candela elaborata:", state.lastProcessedCandle);
 
-            // Le notifiche non devono bloccare il motore o il salvataggio.
+            // Le notifiche non devono annullare il salvataggio del portafoglio.
             for (const message of messages) {
               try {
                 await telegram(message);
                 console.log("Notifica Telegram inviata.");
               } catch (error) {
-                console.error(
-                  "Notifica Telegram non inviata:",
-                  error.message
-                );
+                console.error("Notifica Telegram non inviata:", error.message);
               }
             }
           }
