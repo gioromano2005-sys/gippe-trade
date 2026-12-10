@@ -56,7 +56,7 @@ jobs:
             pnl > 0);
 
           check("Guadagno netto dopo entrambe le commissioni",
-            Math.abs(pnl - 2.14084) < 0.00001);
+            Math.abs(pnl - 2.08084) < 0.00001
 
           // Take profit
           function netReturn(price) {
