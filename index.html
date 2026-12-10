@@ -83,28 +83,23 @@ body{padding:16px 11px 30px}
 </section>
 
 <section class="card">
-<b>IMPOSTAZIONI BOT</b>
-<div class="line">
-<span class="muted">Capitale per acquisto</span>
-<span><input id="allocation" type="number" min="10" max="100" step="1" value="50"> %</span>
-</div>
-<div class="line">
-<span class="muted">Commissione ipotizzata</span>
-<span><input id="fee" type="number" min="0" max="2" step="0.1" value="0.4"> %</span>
-</div>
+<b>PARAMETRI ATTIVI SU RAILWAY</b>
+<div class="line"><span class="muted">Capitale iniziale</span><b>100,00 €</b></div>
+<div class="line"><span class="muted">Capitale per acquisto</span><b>50%</b></div>
+<div class="line"><span class="muted">Commissione simulata</span><b>0,4%</b></div>
 <div class="line"><span class="muted">Stop loss</span><b>1,5%</b></div>
 <div class="line"><span class="muted">Take profit</span><b>3%</b></div>
-<p class="note">Parametri esclusivamente simulati. La commissione è un'ipotesi modificabile, non una tariffa verificata del tuo account Kraken.</p>
+<p class="note">Questi sono i parametri effettivamente configurati nel motore Railway. La dashboard li mostra soltanto: modificarli qui non cambierebbe la strategia del server.</p>
 </section>
 
 <section class="card">
 <b>MOTORE AUTOMATICO RAILWAY</b>
-<div class="controls" style="margin-top:15px">
-<button class="primary" id="start">AVVIA BOT</button>
-<button class="stop" id="stop" disabled>FERMA BOT</button>
+<div class="line" style="margin-top:15px">
+<span class="muted">Gestione del motore</span>
+<b class="green">AUTONOMA SU RAILWAY</b>
 </div>
 <button class="secondary" id="refresh" style="margin-top:10px">AGGIORNA DATI</button>
-<div class="note" style="margin-top:12px" id="message">Bot fermo. Nessun ordine reale viene inviato.</div>
+<div class="note" style="margin-top:12px" id="message">Il motore gira sul server e continua anche quando la dashboard è chiusa. Questo pannello non invia comandi di avvio o arresto.</div>
 </section>
 
 <section class="card">
@@ -113,7 +108,7 @@ body{padding:16px 11px 30px}
 </section>
 
 <section class="card">
-<b>MODALITÀ TEST – PAPER TRADING</b>
+<b>AREA TEST LOCALE – SEPARATA DAL BOT RAILWAY</b>
 <div class="line"><span class="muted">EURO TEST DISPONIBILI</span><b id="testCash">100,00 €</b></div>
 <div class="line"><span class="muted">BITCOIN TEST</span><b id="testBtc">0.00000000</b></div>
 <div class="line"><span class="muted">RISULTATO TEST</span><b id="testPnl" class="green">+0,00 €</b></div>
@@ -127,7 +122,7 @@ body{padding:16px 11px 30px}
 <button class="secondary" id="runAutoTests" style="grid-column:1/-1">ESEGUI TEST STRATEGIA EMA</button>
 </div>
 
-<div class="note" style="margin-top:8px">Controlli simulati della logica EMA 9/21: non inviano ordini e non modificano il portafoglio principale.</div>
+<div class="note" style="margin-top:8px">Test indipendenti salvati soltanto in questo browser. Non inviano ordini e non modificano il portafoglio Railway.</div>
 <div class="note" id="autoTestResults" style="margin-top:12px">Test EMA non ancora eseguiti: premi il pulsante qui sopra.</div>
 <div class="note" id="testMessage" style="margin-top:12px">Aggiorna i dati Kraken per avere un prezzo e provare gli acquisti simulati.</div>
 <hr>
@@ -137,7 +132,7 @@ body{padding:16px 11px 30px}
 
 <section class="card">
 <b>SICUREZZA</b>
-<p class="note">Il motore automatico gira su Railway e continua a funzionare anche quando questa pagina è chiusa. La dashboard legge il portafoglio e lo storico dal server. I dati di mercato provengono dalle API pubbliche Kraken. Modalità esclusivamente PAPER: non usa chiavi API private e non invia ordini reali. I pulsanti nella sezione test non modificano il portafoglio Railway.</p>
+<p class="note">Il motore automatico gira su Railway e continua a funzionare anche quando questa pagina è chiusa. La dashboard legge il portafoglio e lo storico dal server. I dati di mercato provengono dalle API pubbliche Kraken. Modalità esclusivamente PAPER: non usa chiavi API private e non invia ordini reali. L’avvio e l’arresto si gestiscono dal servizio Railway; i test locali non modificano il portafoglio Railway.</p>
 </section>
 
 </main>
@@ -202,7 +197,7 @@ function renderRemote(){
   '<span class="dot"></span>FERMO';
  $("lastCycle").textContent=remote.lastSuccessfulCycle?
   new Date(remote.lastSuccessfulCycle).toLocaleString("it-IT"):"Non ancora disponibile";
- $("message").textContent="Motore Railway collegato · controllo ogni 60 secondi · modalità PAPER.";
+ $("message").textContent="Motore Railway collegato e gestito sul server · controllo ogni 60 secondi · modalità PAPER.";
  const box=$("history");box.replaceChildren();
  const trades=Array.isArray(remote.trades)?remote.trades:[];
  $("count").textContent=trades.length+" operazioni recenti";
