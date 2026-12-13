@@ -343,28 +343,70 @@ async function insertTrade(c, t, candleTime) {
 }
 
 function openPosition(p, side, price, atrValue, candleTime, now) {
-  if (p.position || !(price > 0) || !(atrValue > 0) || !(p.cash > 0)) return null;
+  // Controlli iniziali
+  if (
+    p.position ||
+    (side !== "LONG" && side !== "SHORT") ||
+    !(price > 0) ||
+    !(atrValue > 0) ||
+    !(p.cash > 0)
+  ) {
+    return null;
+  }
 
   const equity = p.cash;
   const stopDistance = ATR_MULTIPLIER * atrValue;
   const riskBudget = equity * RISK_FRACTION;
-  const stop = side === "LONG" ? price - stopDistance : price + stopDistance;
-  const target = side === "LONG"
-    ? price + stopDistance * REWARD_RISK
-    : price - stopDistance * REWARD_RISK;
 
-  // Include estimated entry and stop-exit fees in the 1% risk budget.
-  if (!(stop > 0) || !(target > 0)) return null;
-  const riskPerUnit = stopDistance + price * FEE + stop * FEE;
+  // Stop loss
+  const stop = side === "LONG"
+    ? price - stopDistance
+    : price + stopDistance;
+
+  if (!(stop > 0)) return null;
+
+  // Rischio effettivo per unità, comprese le commissioni
+  const riskPerUnit =
+    stopDistance +
+    price * FEE +
+    stop * FEE;
+
+  if (!(riskPerUnit > 0)) return null;
+
+  // Target netto con rapporto rischio/rendimento 1:2
+  const target = side === "LONG"
+    ? (
+        price * (1 + FEE) +
+        REWARD_RISK * riskPerUnit
+      ) / (1 - FEE)
+    : (
+        price * (1 - FEE) -
+        REWARD_RISK * riskPerUnit
+      ) / (1 + FEE);
+
+  if (!(target > 0) || !Number.isFinite(target)) {
+    return null;
+  }
+
+  // Dimensionamento della posizione
   const qtyByRisk = riskBudget / riskPerUnit;
   const qtyByExposure = (equity * MAX_EXPOSURE) / price;
+
   const qty = Math.min(qtyByRisk, qtyByExposure);
 
+  if (!(qty > 0) || !Number.isFinite(qty)) {
+    return null;
+  }
+
+  // Capitale impegnato e commissione di apertura
   const collateral = qty * price;
   const entryFee = collateral * FEE;
 
-  if (!(qty > 0) || !Number.isFinite(qty) || collateral + entryFee > p.cash) return null;
+  if (collateral + entryFee > p.cash) {
+    return null;
+  }
 
+  // Aggiornamento del portafoglio virtuale
   p.cash -= collateral + entryFee;
 
   p.position = {
@@ -378,7 +420,9 @@ function openPosition(p, side, price, atrValue, candleTime, now) {
     openedAt: now
   };
 
-  const type = side === "LONG" ? "LONG_OPEN" : "SHORT_OPEN";
+  const type = side === "LONG"
+    ? "LONG_OPEN"
+    : "SHORT_OPEN";
 
   return {
     key: `ls:${candleTime}:${type}`,
@@ -386,7 +430,7 @@ function openPosition(p, side, price, atrValue, candleTime, now) {
     price,
     qty,
     pnl: null,
-    reason: `${side} aperto; stop ATR ${ATR_MULTIPLIER}x, target ${REWARD_RISK}R`,
+    reason: `${side} aperto; stop ATR ${ATR_MULTIPLIER}x, target netto ${REWARD_RISK}R`,
     time: now
   };
 }
