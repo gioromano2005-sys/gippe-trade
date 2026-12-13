@@ -11,7 +11,7 @@ const http = require("node:http");
 const DATABASE_URL = process.env.DATABASE_URL;
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
-const CONTROL_TOKEN = process.env.LONG_SHORT_CONTROL_TOKEN || process.env.CONTROL_TOKEN || "";
+const CONTROL_TOKEN = process.env.LONG_SHORT_CONTROL_TOKEN || "";
 const PAIR = "XBTEUR";
 const POLL_MS = 60_000;
 const FEE = 0.004;
@@ -348,20 +348,22 @@ function openPosition(p, side, price, atrValue, candleTime, now) {
   const equity = p.cash;
   const stopDistance = ATR_MULTIPLIER * atrValue;
   const riskBudget = equity * RISK_FRACTION;
+  const stop = side === "LONG" ? price - stopDistance : price + stopDistance;
+  const target = side === "LONG"
+    ? price + stopDistance * REWARD_RISK
+    : price - stopDistance * REWARD_RISK;
 
-  const qtyByRisk = riskBudget / stopDistance;
+  // Include estimated entry and stop-exit fees in the 1% risk budget.
+  if (!(stop > 0) || !(target > 0)) return null;
+  const riskPerUnit = stopDistance + price * FEE + stop * FEE;
+  const qtyByRisk = riskBudget / riskPerUnit;
   const qtyByExposure = (equity * MAX_EXPOSURE) / price;
   const qty = Math.min(qtyByRisk, qtyByExposure);
 
   const collateral = qty * price;
   const entryFee = collateral * FEE;
 
-  if (!(qty > 0) || collateral + entryFee > p.cash) return null;
-
-  const stop = side === "LONG" ? price - stopDistance : price + stopDistance;
-  const target = side === "LONG"
-    ? price + stopDistance * REWARD_RISK
-    : price - stopDistance * REWARD_RISK;
+  if (!(qty > 0) || !Number.isFinite(qty) || collateral + entryFee > p.cash) return null;
 
   p.cash -= collateral + entryFee;
 
@@ -560,13 +562,20 @@ async function publicStatus() {
   const pos = row.position;
   const qty = pos ? Number(pos.quantity) : 0;
 
-  const marketValue = pos && latestMarketPrice
-    ? Number(pos.collateral) +
-      (pos.side === "LONG"
+  const priceAvailable = Number.isFinite(latestMarketPrice) && latestMarketPrice > 0;
+  const grossUnrealizedPnl = pos && priceAvailable
+    ? (pos.side === "LONG"
         ? (latestMarketPrice - Number(pos.entry)) * qty
         : (Number(pos.entry) - latestMarketPrice) * qty)
-    : 0;
+    : null;
+  const estimatedExitFee = pos && priceAvailable
+    ? latestMarketPrice * qty * FEE
+    : null;
 
+  // Mark-to-market equity includes collateral, unrealized P&L and estimated exit fee.
+  const marketValue = pos && priceAvailable
+    ? Number(pos.collateral) + grossUnrealizedPnl - estimatedExitFee
+    : 0;
   const equity = cash + marketValue;
 
   return {
@@ -577,7 +586,7 @@ async function publicStatus() {
     pollSeconds: POLL_MS / 1000,
     running: control.rows[0]?.enabled === true && !stopping,
     lastSuccessfulCycle,
-    lastPrice: latestMarketPrice,
+    lastPrice: priceAvailable ? latestMarketPrice : null,
     cash,
     position: pos ? {
       side: pos.side,
@@ -586,9 +595,9 @@ async function publicStatus() {
       stop: Number(pos.stop),
       target: Number(pos.target),
       marketValue,
-      unrealizedPnl: pos.side === "LONG"
-        ? (latestMarketPrice - Number(pos.entry)) * qty - Number(pos.entryFee)
-        : (Number(pos.entry) - latestMarketPrice) * qty - Number(pos.entryFee)
+      unrealizedPnl: priceAvailable
+        ? grossUnrealizedPnl - Number(pos.entryFee) - estimatedExitFee
+        : null
     } : null,
     equity,
     startingCapital: START_CAPITAL,
@@ -662,7 +671,7 @@ function startHttpApi() {
       if (!CONTROL_TOKEN) {
         res.writeHead(503);
         return res.end(JSON.stringify({
-          error: "LONG_SHORT_CONTROL_TOKEN non configurato."
+          error: "Configura LONG_SHORT_CONTROL_TOKEN, distinto dal token del bot EMA."
         }));
       }
 
