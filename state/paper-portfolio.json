@@ -1,11 +1,6 @@
 {
-  "cash": 48.582988787167935,
-  "position": {
-    "entry": 43890.5,
-    "quantity": 0.001102485887196985,
-    "cost": 48.582988787167935,
-    "openedAt": "2026-12-14T16:59:54.127Z"
-  },
+  "cash": 96.29834161207923,
+  "position": null,
   "trades": [
     {
       "type": "BUY",
@@ -118,7 +113,15 @@
       "quantity": 0.001102485887196985,
       "time": "2026-12-14T16:59:54.135Z",
       "reason": "Incrocio EMA rialzista"
+    },
+    {
+      "type": "SELL",
+      "price": 43453.6,
+      "quantity": 0.001102485887196985,
+      "pnl": -0.8676359622566423,
+      "time": "2026-12-14T18:20:38.696Z",
+      "reason": "Incrocio EMA ribassista"
     }
   ],
-  "lastProcessedCandle": 1797265800
+  "lastProcessedCandle": 1797271200
 }
